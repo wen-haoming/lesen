@@ -9,7 +9,6 @@ import {
   PanelRight,
   Plus,
   RefreshCw,
-  Search,
   Settings,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -187,8 +186,6 @@ export function ReaderHeader({
   onSwitchSurface,
   homeScrollSyncEnabled,
   onToggleHomeScrollSync,
-  searchActive,
-  onToggleSearch,
   account,
   children,
 }: {
@@ -204,14 +201,11 @@ export function ReaderHeader({
   onSwitchSurface?: () => void;
   homeScrollSyncEnabled?: boolean;
   onToggleHomeScrollSync?: () => void;
-  searchActive?: boolean;
-  onToggleSearch?: () => void;
   account?: OwlivoAccount | null;
   children?: ReactNode;
 }) {
-  const showSearchButton = Boolean(onToggleSearch && mode === "subscriptions");
   const hasViewActions = Boolean(
-    children || showSearchButton || onAddSource || onRefresh || onToggleHomeScrollSync,
+    children || onAddSource || onRefresh || onToggleHomeScrollSync,
   );
 
   return (
@@ -273,32 +267,24 @@ export function ReaderHeader({
             <span>添加</span>
           </Button>
         ) : null}
-        {showSearchButton && onToggleSearch ? (
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            className={cn(headerIconButtonClass, searchActive && "bg-accent text-foreground")}
-            aria-label={searchActive ? "收起搜索" : "搜索帖子"}
-            aria-pressed={searchActive}
-            title={searchActive ? "收起搜索 (⌘K)" : "搜索帖子 (⌘K)"}
-            onClick={onToggleSearch}
-          >
-            <Search className="size-4" strokeWidth={1.75} />
-          </Button>
-        ) : null}
         {onRefresh ? (
           <Button
             type="button"
             variant="ghost"
             size="icon"
-            className={headerIconButtonClass}
+            className={cn(
+              headerIconButtonClass,
+              refreshing && "bg-primary/12 text-primary disabled:opacity-100",
+            )}
             aria-label={mode === "square" ? "刷新广场" : "刷新订阅"}
-            title={mode === "square" ? "刷新广场" : "刷新订阅"}
+            title={refreshing ? "正在同步最新动态…" : mode === "square" ? "刷新广场" : "刷新订阅"}
             disabled={refreshing}
             onClick={onRefresh}
           >
-            <RefreshCw className={cn("size-4", refreshing && "animate-spin")} strokeWidth={1.75} />
+            <RefreshCw
+              className={cn("size-4", refreshing && "animate-spin")}
+              strokeWidth={refreshing ? 2.1 : 1.75}
+            />
           </Button>
         ) : null}
         {hasViewActions ? (

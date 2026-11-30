@@ -132,6 +132,23 @@ export function TranslatableText({
   const hasTranslation = !!translated;
   const display = hasTranslation && !showOriginal ? translated : original;
   const showMeta = eligible && (loading || hasTranslation);
+  // 将连续空行（\n\n）转为受控段距（0.55em），避免推文双换行渲染出过大的空白断层
+  const paragraphs = display
+    .replace(/\r\n?/g, "\n")
+    .trim()
+    .split(/\n[ \t]*\n+/)
+    .map((part) => part.replace(/^\n+|\n+$/g, ""))
+    .filter(Boolean);
+  const content =
+    paragraphs.length > 1 ? (
+      paragraphs.map((para, idx) => (
+        <span key={idx} className={cn("block", idx > 0 && "mt-[0.55em]")}>
+          <RichText text={para} query={query} />
+        </span>
+      ))
+    ) : (
+      <RichText text={paragraphs[0] ?? display} query={query} />
+    );
 
   return (
     <div className={cn("min-w-0", density === "compact" ? "mt-1" : density === "spacious" ? "mt-2" : "mt-1.5")}>
@@ -164,14 +181,14 @@ export function TranslatableText({
           density={density}
           className={cn("text-pretty-body break-words whitespace-pre-wrap select-text", className)}
         >
-          <RichText text={display} query={query} />
+          {content}
         </Clamp>
       ) : (
         <div
           data-density={density}
           className={cn("text-pretty-body break-words whitespace-pre-wrap select-text", className)}
         >
-          <RichText text={display} query={query} />
+          {content}
         </div>
       )}
     </div>

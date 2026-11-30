@@ -1540,6 +1540,7 @@ export function useReader() {
         changes.timelineSync ||
         changes.timelineAck ||
         changes.timelineFresh ||
+        changes.timelineError ||
         changes.selectedUserId ||
         changes.selectedFeedKey ||
         changes.sources ||

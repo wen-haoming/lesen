@@ -34,7 +34,7 @@ type ResizeRequest = {
 };
 
 const MIN_COLUMN_WIDTH = 280;
-const MAX_COLUMN_WIDTH = 820;
+const MAX_COLUMN_WIDTH = 1200;
 const DRAG_ACTIVATE_PX = 5;
 
 function columnEmptyCopy(platformLabel: string) {
@@ -73,8 +73,22 @@ export function HomeBoard({ reader, syncScroll = false }: { reader: Reader; sync
   const syncPendingRef = useRef<{ host: HTMLElement; source: HTMLElement; top: number } | null>(
     null,
   );
+  const syncLeaderRef = useRef<HTMLElement | null>(null);
+  const syncLeaderUntilRef = useRef(0);
+  const syncUnlockTimersRef = useRef<Map<HTMLElement, number>>(new Map());
 
   const activeOrder = previewOrder || savedOrder;
+
+  const claimSyncLeader = useCallback(
+    (target: EventTarget | null) => {
+      if (!syncScroll || !(target instanceof HTMLElement)) return;
+      const scroller = target.closest<HTMLElement>('[data-scroll-sync-key="home"]');
+      if (!scroller) return;
+      syncLeaderRef.current = scroller;
+      syncLeaderUntilRef.current = Date.now() + 450;
+    },
+    [syncScroll],
+  );
 
   const syncHomeScroll = useCallback(
     (event: UIEvent<HTMLDivElement>) => {
@@ -82,7 +96,23 @@ export function HomeBoard({ reader, syncScroll = false }: { reader: Reader; sync
       const source = (event.target as HTMLElement).closest<HTMLElement>(
         '[data-scroll-sync-key="home"]',
       );
-      if (!source || source.dataset.syncScrolling === "1") return;
+      if (
+        !source ||
+        source.dataset.syncScrolling === "1" ||
+        source.dataset.anchorAdjusting === "1"
+      ) {
+        return;
+      }
+      const now = Date.now();
+      if (
+        syncLeaderRef.current &&
+        syncLeaderRef.current !== source &&
+        now < syncLeaderUntilRef.current
+      ) {
+        return;
+      }
+      syncLeaderRef.current = source;
+      syncLeaderUntilRef.current = now + 300;
       syncPendingRef.current = { host: event.currentTarget, source, top: source.scrollTop };
       if (syncFrameRef.current !== null) return;
       syncFrameRef.current = requestAnimationFrame(() => {
@@ -93,21 +123,21 @@ export function HomeBoard({ reader, syncScroll = false }: { reader: Reader; sync
         const scrollers = pending.host.querySelectorAll<HTMLElement>(
           '[data-scroll-sync-key="home"]',
         );
-        const touched: HTMLElement[] = [];
         scrollers.forEach((scroller) => {
-          if (scroller !== pending.source && Math.abs(scroller.scrollTop - pending.top) > 1) {
-            scroller.dataset.syncScrolling = "1";
-            scroller.scrollTop = pending.top;
-            touched.push(scroller);
-          }
+          if (scroller === pending.source) return;
+          const maxTop = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
+          const targetTop = Math.min(pending.top, maxTop);
+          if (Math.abs(scroller.scrollTop - targetTop) <= 1) return;
+          scroller.dataset.syncScrolling = "1";
+          scroller.scrollTop = targetTop;
+          const prevTimer = syncUnlockTimersRef.current.get(scroller);
+          if (prevTimer !== undefined) window.clearTimeout(prevTimer);
+          const timer = window.setTimeout(() => {
+            delete scroller.dataset.syncScrolling;
+            syncUnlockTimersRef.current.delete(scroller);
+          }, 150);
+          syncUnlockTimersRef.current.set(scroller, timer);
         });
-        if (touched.length) {
-          requestAnimationFrame(() => {
-            touched.forEach((scroller) => {
-              delete scroller.dataset.syncScrolling;
-            });
-          });
-        }
       });
     },
     [syncScroll],
@@ -126,6 +156,8 @@ export function HomeBoard({ reader, syncScroll = false }: { reader: Reader; sync
   useEffect(
     () => () => {
       if (syncFrameRef.current !== null) cancelAnimationFrame(syncFrameRef.current);
+      for (const timer of syncUnlockTimersRef.current.values()) window.clearTimeout(timer);
+      syncUnlockTimersRef.current.clear();
       dragCleanupRef.current?.();
     },
     [],
@@ -377,10 +409,14 @@ export function HomeBoard({ reader, syncScroll = false }: { reader: Reader; sync
   );
 
   return (
-    <div className="flex min-h-0 min-w-0 flex-1 justify-center overflow-hidden bg-muted/25">
+    <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden bg-background">
       <div
         ref={boardRef}
-        className="relative flex min-h-0 w-full max-w-[1440px] min-w-0 flex-1 overflow-x-auto overflow-y-hidden border-x border-border/50 bg-background"
+        className="relative flex min-h-0 w-full min-w-0 flex-1 overflow-x-auto overflow-y-hidden bg-background"
+        onWheelCapture={(event) => claimSyncLeader(event.target)}
+        onPointerDownCapture={(event) => claimSyncLeader(event.target)}
+        onTouchStartCapture={(event) => claimSyncLeader(event.target)}
+        onKeyDownCapture={(event) => claimSyncLeader(event.target)}
         onScrollCapture={syncHomeScroll}
       >
         {activeOrder.map((platform, index) => (
@@ -586,8 +622,14 @@ const HomeColumn = memo(function HomeColumn({
           variant="ghost"
           size="icon"
           data-no-column-drag="true"
-          className="size-7 cursor-pointer rounded-[7px] text-muted-foreground hover:text-foreground"
+          className={cn(
+            "size-7 cursor-pointer rounded-[7px] text-muted-foreground hover:text-foreground",
+            columnRefreshing &&
+              visibleFeeds.length > 0 &&
+              "bg-primary/12 text-primary disabled:opacity-100",
+          )}
           aria-label={"刷新" + label}
+          title={columnRefreshing && visibleFeeds.length > 0 ? "正在同步…" : "刷新" + label}
           disabled={globalRefreshing || visibleFeeds.length === 0}
           onClick={() => onRefreshColumn(platform, feedKeys)}
         >
@@ -596,7 +638,7 @@ const HomeColumn = memo(function HomeColumn({
               "size-3.5",
               columnRefreshing && visibleFeeds.length > 0 && "animate-spin",
             )}
-            strokeWidth={1.75}
+            strokeWidth={columnRefreshing && visibleFeeds.length > 0 ? 2.1 : 1.75}
           />
         </Button>
       </div>

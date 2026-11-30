@@ -34,6 +34,7 @@ export function XTopicPanel({
         !location.pathname.endsWith("home.html")),
   );
   const [expanded, setExpanded] = useState(false);
+  const [refreshingSquare, setRefreshingSquare] = useState(false);
   const selected = selectXTopic(rank.items, selection);
   useEffect(() => {
     if (!selected) return;
@@ -65,13 +66,18 @@ export function XTopicPanel({
   useEffect(() => {
     if (!active || preview) return;
     const onRefreshSquare = () => {
+      setRefreshingSquare(true);
       void trackSquareRefresh(async () => {
-        const previousWord = selectedRef.current;
-        await refreshRank();
-        const latestItems = hotHook.getSnapshot?.().items || rankItemsRef.current;
-        const nextWord = selectXTopic(latestItems, selectionRef.current);
-        if (nextWord && nextWord === previousWord) {
-          await refreshTopicRef.current();
+        try {
+          const previousWord = selectedRef.current;
+          await refreshRank();
+          const latestItems = hotHook.getSnapshot?.().items || rankItemsRef.current;
+          const nextWord = selectXTopic(latestItems, selectionRef.current);
+          if (nextWord && nextWord === previousWord) {
+            await refreshTopicRef.current();
+          }
+        } finally {
+          setRefreshingSquare(false);
         }
       });
     };
@@ -149,7 +155,7 @@ export function XTopicPanel({
       density={reader.state.settings.density}
       translateEnabled={active && reader.state.settings.translateX !== false}
       loadingMore={resource.loadingMore}
-      refreshing={resource.loading}
+      refreshing={refreshingSquare || rank.loading || resource.loading}
       loadMoreDone={!resource.hasMore}
       onOpen={reader.openPost}
       onScrollNearEnd={() => void loadMore()}

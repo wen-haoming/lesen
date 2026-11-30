@@ -100,14 +100,14 @@ let activeSquareRefreshes = 0;
 export async function trackSquareRefresh<T>(task: () => Promise<T>): Promise<T> {
   activeSquareRefreshes += 1;
   if (typeof window !== "undefined") {
-    window.dispatchEvent(new CustomEvent("owlivo:square-busy", { detail: true }));
+    window.dispatchEvent(new CustomEvent("owlivo:square-busy", { detail: { busy: true } }));
   }
   try {
     return await task();
   } finally {
     activeSquareRefreshes = Math.max(0, activeSquareRefreshes - 1);
     if (typeof window !== "undefined" && activeSquareRefreshes === 0) {
-      window.dispatchEvent(new CustomEvent("owlivo:square-busy", { detail: false }));
+      window.dispatchEvent(new CustomEvent("owlivo:square-busy", { detail: { busy: false } }));
     }
   }
 }

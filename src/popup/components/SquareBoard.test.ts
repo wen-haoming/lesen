@@ -280,4 +280,31 @@ describe("广场 UI", () => {
     expect(html).toContain("预览不提供雪球热搜数据");
     expect(html).not.toContain("href=");
   });
+
+  it("热搜榜单刷新中也向时间线传递 refreshing，保持同步状态胶囊展示", () => {
+    mocks.xueqiuHot = {
+      items: [
+        {
+          rank: 1,
+          word: "雪球话题",
+          heat: "1.23万",
+          label: "",
+          url: "https://xueqiu.com/",
+        },
+      ],
+      attempted: true,
+      loading: true,
+      error: "",
+      needsLogin: false,
+      stale: false,
+      cached: false,
+      retryAt: 0,
+      updatedAt: 1700000000000,
+    };
+    renderToStaticMarkup(createElement(SquareBoard, { reader: reader() }));
+    const topicTimeline = mocks.timeline.mock.calls
+      .map(([props]) => props)
+      .find((props) => props.columnPlatform === "square:xueqiu:topic")!;
+    expect(topicTimeline.refreshing).toBe(true);
+  });
 });

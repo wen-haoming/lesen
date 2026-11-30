@@ -36,7 +36,7 @@ describe("reader mode header", () => {
     expect(html).not.toContain("刷新订阅");
   });
 
-  it("places view actions (search, refresh) before system actions (settings, more)", () => {
+  it("places view actions (refresh) before system actions (settings, more) without search", () => {
     const html = renderToStaticMarkup(
       createElement(ReaderHeader, {
         mode: "subscriptions",
@@ -44,22 +44,21 @@ describe("reader mode header", () => {
         onOpenSettings: vi.fn(),
         onOpenAccount: vi.fn(),
         onOpenHome: vi.fn(),
-        onToggleSearch: vi.fn(),
         onRefresh: vi.fn(),
         onSwitchSurface: vi.fn(),
         shellMode: "sidebar",
         refreshing: true,
       }),
     );
-    const searchIdx = html.indexOf('aria-label="搜索帖子"');
     const refreshIdx = html.indexOf('aria-label="刷新订阅"');
     const settingsIdx = html.indexOf('aria-label="打开设置"');
     const moreIdx = html.indexOf('aria-label="更多操作"');
-    expect(searchIdx).toBeGreaterThan(-1);
-    expect(refreshIdx).toBeGreaterThan(searchIdx);
+    expect(html).not.toContain('aria-label="搜索帖子"');
+    expect(refreshIdx).toBeGreaterThan(-1);
     expect(settingsIdx).toBeGreaterThan(refreshIdx);
     expect(moreIdx).toBeGreaterThan(settingsIdx);
     expect(html).toContain("disabled");
+    expect(html).not.toContain("refresh-progress-bar");
 
     const squareHtml = renderToStaticMarkup(
       createElement(ReaderHeader, {

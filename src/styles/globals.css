@@ -70,85 +70,89 @@
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
   --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
   /*
-    默认 = 砚灰（Readwise Crisp / Reeder 纸感冷白 + 碳黑墨水 + 钴蓝点缀）。
+    默认 = 素白（纯白纸面 + 碳素黑墨 + 克制群青蓝点缀）。
     六套阅读配色完整 token 见下方 html[data-theme] 块；此处保证首帧不闪色。
   */
-  --rail: #f3f5f7;
-  --rail-foreground: #14171a;
-  --rail-muted: #6e7781;
-  --rail-border: #eaedf1;
-  --background: #fafbfc;
-  --foreground: #14171a;
+  --rail: #f7f7f8;
+  --rail-foreground: #18181b;
+  --rail-muted: #71717a;
+  --rail-border: #ececef;
+  --background: #ffffff;
+  --foreground: #18181b;
   --card: #ffffff;
-  --card-foreground: #14171a;
+  --card-foreground: #18181b;
   --popover: #ffffff;
-  --popover-foreground: #14171a;
-  --primary: #1d5fd6;
+  --popover-foreground: #18181b;
+  --primary: #2b59c3;
   --primary-foreground: #ffffff;
-  --secondary: #eff2f5;
-  --secondary-foreground: #1f2328;
-  --muted: #f2f4f7;
-  --muted-foreground: #6e7781;
-  --accent: #edf1f6;
-  --accent-foreground: #14171a;
+  --secondary: #f4f4f6;
+  --secondary-foreground: #27272a;
+  --muted: #f5f5f7;
+  --muted-foreground: #71717a;
+  --accent: #f0f2f5;
+  --accent-foreground: #18181b;
   --destructive: #c4372c;
   --destructive-foreground: #ffffff;
-  --border: #eaedf1;
-  --input: #dce1e8;
-  --ring: #1d5fd6;
+  --border: #ececef;
+  --input: #e2e2e7;
+  --ring: #2b59c3;
   /*
-    阅读向字体栈与整体尺寸：西文数字优先 SF Pro，中文自然衔接苹方/冬青黑体；
+    阅读向字体栈与整体尺寸：西文与中文分层匹配，兼顾英文原帖与中文长文质感；
     字体由 html[data-font] 切换（仅用本机系统/开源字体）；
     尺寸由 html[data-size] 缩放正文、元信息与基础 UI。
   */
   --font-sans-stack:
-    -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB",
-    "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans SC", "Noto Sans CJK SC", system-ui,
-    sans-serif;
-  --ui-size: 12px;
-  --author-size: 13.5px;
-  --meta-size: 11px;
-  --badge-size: 10px;
-  --reading-size: 14.5px;
+    -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Microsoft YaHei UI",
+    "Noto Sans SC", system-ui, sans-serif;
+  --ui-size: 11.5px;
+  --author-size: 12.5px;
+  --meta-size: 10.5px;
+  --badge-size: 9.5px;
+  --reading-size: 13px;
   --reading-leading: 1.68;
   --reading-tracking: 0.005em;
-  --reading-size-compact: 13.5px;
-  --reading-leading-compact: 1.6;
-  --reading-size-spacious: 15.5px;
+  --reading-size-compact: 12px;
+  --reading-leading-compact: 1.58;
+  --reading-size-spacious: 14px;
   --reading-leading-spacious: 1.76;
 }
 
-/* 阅读字体：西文数字优先 SF Pro，中文衔接本机苹方/冬青/开源字体 */
+/* 阅读字体：西文优先现代/书刊原厂字形，中文自然衔接本机苹方/冬青/宋体/楷体 */
 html[data-font="system"] {
   --font-sans-stack:
-    -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB",
-    "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans SC", "Noto Sans CJK SC", system-ui,
-    sans-serif;
+    -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Microsoft YaHei UI",
+    "Noto Sans SC", system-ui, sans-serif;
 }
 html[data-font="sans"] {
   --font-sans-stack:
-    -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB",
-    "Source Han Sans SC", "Noto Sans SC", "Noto Sans CJK SC", "Microsoft YaHei UI",
-    "Microsoft YaHei", "WenQuanYi Micro Hei", system-ui, sans-serif;
+    "Inter", "Helvetica Neue", "Hiragino Sans GB", "MiSans", "HarmonyOS Sans SC",
+    "Source Han Sans SC", "Noto Sans SC", "PingFang SC", sans-serif;
 }
 html[data-font="serif"] {
   --font-sans-stack:
-    "Songti SC", "STSong", "Source Han Serif SC", "Noto Serif SC", "Noto Serif CJK SC", SimSun,
-    Georgia, "Times New Roman", serif;
+    "New York", "Iowan Old Style", Georgia, "Songti SC", "STSong", "Source Han Serif SC",
+    "Noto Serif SC", "Noto Serif CJK SC", SimSun, serif;
+  --reading-leading: 1.74;
+  --reading-tracking: 0.01em;
 }
 html[data-font="kai"] {
   --font-sans-stack:
-    "Kaiti SC", STKaiti, KaiTi, "AR PL UKai CN", "Noto Serif SC", "Songti SC", serif;
+    "Iowan Old Style", Georgia, "Kaiti SC", STKaiti, KaiTi, "AR PL UKai CN", "Noto Serif SC",
+    serif;
+  --reading-leading: 1.74;
+  --reading-tracking: 0.012em;
 }
 html[data-font="yuan"] {
   --font-sans-stack:
-    "Yuanti SC", STYuanti, "Hiragino Maru Gothic ProN", "PingFang SC", "Microsoft YaHei", system-ui,
-    sans-serif;
+    "SF Pro Rounded", ui-rounded, "Yuanti SC", STYuanti, "Hiragino Maru Gothic ProN", "PingFang SC",
+    system-ui, sans-serif;
 }
 html[data-font="wenkai"] {
   --font-sans-stack:
-    "LXGW WenKai", "LXGW WenKai Lite", "LXGW WenKai Screen", "Kaiti SC", STKaiti, KaiTi,
-    "Noto Serif SC", "Songti SC", serif;
+    Georgia, "LXGW WenKai", "LXGW WenKai Screen", "LXGW WenKai Lite", "Kaiti SC", STKaiti, KaiTi,
+    "Noto Serif SC", serif;
+  --reading-leading: 1.74;
+  --reading-tracking: 0.01em;
 }
 
 /* 整体尺寸：正文、元信息与基础 UI 同步缩放 */
@@ -157,52 +161,52 @@ html[data-size="sm"] {
   --author-size: 12px;
   --meta-size: 10px;
   --badge-size: 9px;
-  --reading-size: 13px;
-  --reading-leading: 1.68;
-  --reading-tracking: 0.006em;
-  --reading-size-compact: 12px;
-  --reading-leading-compact: 1.62;
-  --reading-size-spacious: 14px;
-  --reading-leading-spacious: 1.76;
+  --reading-size: 12px;
+  --reading-leading: 1.62;
+  --reading-tracking: 0.004em;
+  --reading-size-compact: 11.5px;
+  --reading-leading-compact: 1.56;
+  --reading-size-spacious: 13px;
+  --reading-leading-spacious: 1.7;
 }
 html[data-size="md"] {
-  --ui-size: 12px;
+  --ui-size: 11.5px;
+  --author-size: 12.5px;
+  --meta-size: 10.5px;
+  --badge-size: 9.5px;
+  --reading-size: 13px;
+  --reading-leading: 1.66;
+  --reading-tracking: 0.005em;
+  --reading-size-compact: 12px;
+  --reading-leading-compact: 1.58;
+  --reading-size-spacious: 14px;
+  --reading-leading-spacious: 1.74;
+}
+html[data-size="lg"] {
+  --ui-size: 12.5px;
   --author-size: 13.5px;
   --meta-size: 11px;
   --badge-size: 10px;
   --reading-size: 14.5px;
-  --reading-leading: 1.68;
-  --reading-tracking: 0.005em;
+  --reading-leading: 1.72;
+  --reading-tracking: 0.008em;
   --reading-size-compact: 13.5px;
-  --reading-leading-compact: 1.6;
+  --reading-leading-compact: 1.64;
   --reading-size-spacious: 15.5px;
-  --reading-leading-spacious: 1.76;
-}
-html[data-size="lg"] {
-  --ui-size: 13px;
-  --author-size: 14px;
-  --meta-size: 12px;
-  --badge-size: 11px;
-  --reading-size: 15.5px;
-  --reading-leading: 1.8;
-  --reading-tracking: 0.016em;
-  --reading-size-compact: 14.5px;
-  --reading-leading-compact: 1.66;
-  --reading-size-spacious: 16.5px;
-  --reading-leading-spacious: 1.88;
+  --reading-leading-spacious: 1.8;
 }
 html[data-size="xl"] {
-  --ui-size: 14px;
-  --author-size: 15px;
-  --meta-size: 13px;
-  --badge-size: 12px;
-  --reading-size: 17px;
-  --reading-leading: 1.84;
-  --reading-tracking: 0.018em;
-  --reading-size-compact: 16px;
-  --reading-leading-compact: 1.7;
-  --reading-size-spacious: 18px;
-  --reading-leading-spacious: 1.92;
+  --ui-size: 13.5px;
+  --author-size: 14.5px;
+  --meta-size: 12px;
+  --badge-size: 11px;
+  --reading-size: 16px;
+  --reading-leading: 1.78;
+  --reading-tracking: 0.012em;
+  --reading-size-compact: 15px;
+  --reading-leading-compact: 1.68;
+  --reading-size-spacious: 17px;
+  --reading-leading-spacious: 1.86;
 }
 
 /* 时间线与顶栏：无 sticky 日期条叠层，避免固定区与列表之间出现断层缝 */
@@ -228,304 +232,304 @@ html[data-size="xl"] {
    切换：<html data-theme="graphite|paper|noir|moss|tide|clay"> + class="dark"
    ------------------------------------------------------------------ */
 
-/* A · 砚灰（Readwise Crisp / Reeder）：清透冷白纸面 + 碳素墨 + 钴蓝点缀 */
+/* A · 素白（默认）：纯白纸面 + 碳素黑墨 + 克制群青蓝 */
 html[data-theme="graphite"] {
-  --rail: #f3f5f7;
-  --rail-foreground: #14171a;
-  --rail-muted: #6e7781;
-  --rail-border: #eaedf1;
-  --background: #fafbfc;
-  --foreground: #14171a;
+  --rail: #f7f7f8;
+  --rail-foreground: #18181b;
+  --rail-muted: #71717a;
+  --rail-border: #ececef;
+  --background: #ffffff;
+  --foreground: #18181b;
   --card: #ffffff;
-  --card-foreground: #14171a;
+  --card-foreground: #18181b;
   --popover: #ffffff;
-  --popover-foreground: #14171a;
-  --primary: #1d5fd6;
+  --popover-foreground: #18181b;
+  --primary: #2b59c3;
   --primary-foreground: #ffffff;
-  --secondary: #eff2f5;
-  --secondary-foreground: #1f2328;
-  --muted: #f2f4f7;
-  --muted-foreground: #6e7781;
-  --accent: #edf1f6;
-  --accent-foreground: #14171a;
-  --border: #eaedf1;
-  --input: #dce1e8;
-  --ring: #1d5fd6;
+  --secondary: #f4f4f6;
+  --secondary-foreground: #27272a;
+  --muted: #f5f5f7;
+  --muted-foreground: #71717a;
+  --accent: #f0f2f5;
+  --accent-foreground: #18181b;
+  --border: #ececef;
+  --input: #e2e2e7;
+  --ring: #2b59c3;
 }
 
-/* A · 砚灰深色：曜石暗板 + 银白柔墨 + 晴空钴蓝 */
+/* A · 素白深色：曜石暗板 + 柔白墨字 + 晴空蓝 */
 html[data-theme="graphite"].dark {
-  --rail: #0d0f12;
-  --rail-foreground: #e6e8ec;
-  --rail-muted: #8b949e;
-  --rail-border: #1e232a;
-  --background: #111317;
-  --foreground: #e6e8ec;
-  --card: #181b21;
-  --card-foreground: #e6e8ec;
-  --popover: #1c2027;
-  --popover-foreground: #e6e8ec;
-  --primary: #6aa2f8;
-  --primary-foreground: #0e1420;
-  --secondary: #232831;
-  --secondary-foreground: #e6e8ec;
-  --muted: #16191e;
-  --muted-foreground: #8b949e;
-  --accent: #21262f;
-  --accent-foreground: #eef0f4;
-  --border: #242931;
-  --input: #303742;
-  --ring: #6aa2f8;
+  --rail: #0b0c0e;
+  --rail-foreground: #ededef;
+  --rail-muted: #8e8e96;
+  --rail-border: #1e2026;
+  --background: #101114;
+  --foreground: #ededef;
+  --card: #16181d;
+  --card-foreground: #ededef;
+  --popover: #1b1d23;
+  --popover-foreground: #ededef;
+  --primary: #6d9bf1;
+  --primary-foreground: #0d1424;
+  --secondary: #22252c;
+  --secondary-foreground: #ededef;
+  --muted: #15171c;
+  --muted-foreground: #8e8e96;
+  --accent: #20232b;
+  --accent-foreground: #f4f4f6;
+  --border: #23252b;
+  --input: #2f323b;
+  --ring: #6d9bf1;
 }
 
-/* B · 宣纸（Steph Ango Flexoki）：棉宣微暖底 + 松烟墨 + 朱砂印泥 */
+/* B · 暖宣（Apple Books Ivory / Flexoki）：清透象牙纸 + 松烟墨 + 赤陶朱砂 */
 html[data-theme="paper"] {
-  --rail: #f3f0e6;
-  --rail-foreground: #141312;
-  --rail-muted: #62605a;
-  --rail-border: #e5e1d4;
-  --background: #fcfbf5;
-  --foreground: #141312;
-  --card: #fffefa;
-  --card-foreground: #141312;
-  --popover: #fffefa;
-  --popover-foreground: #141312;
-  --primary: #ad342b;
+  --rail: #f2efe6;
+  --rail-foreground: #1f1d1a;
+  --rail-muted: #6b665d;
+  --rail-border: #e8e3d7;
+  --background: #faf8f2;
+  --foreground: #1f1d1a;
+  --card: #fffdf8;
+  --card-foreground: #1f1d1a;
+  --popover: #fffdf8;
+  --popover-foreground: #1f1d1a;
+  --primary: #b54434;
   --primary-foreground: #fffdfb;
-  --secondary: #efece1;
-  --secondary-foreground: #1e1d1b;
-  --muted: #f2efe5;
-  --muted-foreground: #62605a;
-  --accent: #ece8dc;
-  --accent-foreground: #141312;
-  --border: #e5e1d4;
-  --input: #dad5c6;
-  --ring: #ad342b;
+  --secondary: #f0ece1;
+  --secondary-foreground: #26231e;
+  --muted: #f3efe4;
+  --muted-foreground: #6b665d;
+  --accent: #ece7da;
+  --accent-foreground: #1f1d1a;
+  --border: #e8e3d7;
+  --input: #ddd7c8;
+  --ring: #b54434;
 }
 
-/* B · 宣纸深色（Flexoki Dark）：焦墨夜底 + 宣石柔字 + 朱膘点缀 */
+/* B · 暖宣深色：焦墨暖黑 + 宣石柔白 + 柔朱砂 */
 html[data-theme="paper"].dark {
-  --rail: #100f0e;
-  --rail-foreground: #dbd8ce;
-  --rail-muted: #949189;
-  --rail-border: #24221f;
-  --background: #141312;
-  --foreground: #dbd8ce;
-  --card: #1c1b19;
-  --card-foreground: #dbd8ce;
-  --popover: #201f1c;
-  --popover-foreground: #dbd8ce;
-  --primary: #e06c60;
-  --primary-foreground: #1a0f0e;
-  --secondary: #2a2825;
-  --secondary-foreground: #dbd8ce;
-  --muted: #181715;
-  --muted-foreground: #949189;
-  --accent: #272522;
-  --accent-foreground: #e6e3da;
-  --border: #292724;
-  --input: #383531;
-  --ring: #e06c60;
+  --rail: #110f0e;
+  --rail-foreground: #e4dfd5;
+  --rail-muted: #989288;
+  --rail-border: #25221f;
+  --background: #161412;
+  --foreground: #e4dfd5;
+  --card: #1d1b18;
+  --card-foreground: #e4dfd5;
+  --popover: #221f1c;
+  --popover-foreground: #e4dfd5;
+  --primary: #df7665;
+  --primary-foreground: #1c100e;
+  --secondary: #2b2723;
+  --secondary-foreground: #e4dfd5;
+  --muted: #1a1815;
+  --muted-foreground: #989288;
+  --accent: #282420;
+  --accent-foreground: #eee9e0;
+  --border: #2a2723;
+  --input: #39342f;
+  --ring: #df7665;
 }
 
-/* C · 水墨（Kindle Carta E-Ink）：零彩度电纸灰白 + 纯粹浓墨 */
+/* C · 墨白（瑞士书刊 / Kindle Carta）：纯白零干扰 + 极简碳黑 */
 html[data-theme="noir"] {
-  --rail: #ecece9;
-  --rail-foreground: #171716;
-  --rail-muted: #595956;
-  --rail-border: #dfdfdb;
-  --background: #f5f5f3;
-  --foreground: #171716;
-  --card: #fafaf8;
-  --card-foreground: #171716;
-  --popover: #fafaf8;
-  --popover-foreground: #171716;
-  --primary: #262624;
-  --primary-foreground: #fafaf8;
-  --secondary: #e8e8e4;
-  --secondary-foreground: #1e1e1c;
-  --muted: #eaeae6;
-  --muted-foreground: #595956;
-  --accent: #e4e4e0;
-  --accent-foreground: #171716;
-  --border: #dfdfdb;
-  --input: #d3d3ce;
-  --ring: #262624;
+  --rail: #f5f5f4;
+  --rail-foreground: #141413;
+  --rail-muted: #666662;
+  --rail-border: #e7e7e4;
+  --background: #ffffff;
+  --foreground: #141413;
+  --card: #ffffff;
+  --card-foreground: #141413;
+  --popover: #ffffff;
+  --popover-foreground: #141413;
+  --primary: #18181b;
+  --primary-foreground: #ffffff;
+  --secondary: #f2f2f0;
+  --secondary-foreground: #1f1f1d;
+  --muted: #f4f4f2;
+  --muted-foreground: #666662;
+  --accent: #ecece9;
+  --accent-foreground: #141413;
+  --border: #e7e7e4;
+  --input: #dadad5;
+  --ring: #18181b;
 }
 
-/* C · 水墨深色：天鹅绒炭黑 + 雾银墨字 + 纯白焦点 */
+/* C · 墨白深色：纯粹暗夜 + 银白字 + 素白焦点 */
 html[data-theme="noir"].dark {
-  --rail: #0d0d0c;
-  --rail-foreground: #dfdfdc;
-  --rail-muted: #91918d;
-  --rail-border: #222220;
-  --background: #121211;
-  --foreground: #dfdfdc;
-  --card: #1a1a19;
-  --card-foreground: #dfdfdc;
-  --popover: #1e1e1c;
-  --popover-foreground: #dfdfdc;
-  --primary: #e5e5e0;
-  --primary-foreground: #141413;
-  --secondary: #282826;
-  --secondary-foreground: #dfdfdc;
-  --muted: #161615;
-  --muted-foreground: #91918d;
-  --accent: #252523;
-  --accent-foreground: #eaeae7;
-  --border: #272725;
-  --input: #363633;
-  --ring: #e5e5e0;
+  --rail: #09090b;
+  --rail-foreground: #f0f0f2;
+  --rail-muted: #909096;
+  --rail-border: #202024;
+  --background: #0e0e10;
+  --foreground: #f0f0f2;
+  --card: #161619;
+  --card-foreground: #f0f0f2;
+  --popover: #1c1c20;
+  --popover-foreground: #f0f0f2;
+  --primary: #eaeaef;
+  --primary-foreground: #111114;
+  --secondary: #242429;
+  --secondary-foreground: #f0f0f2;
+  --muted: #141417;
+  --muted-foreground: #909096;
+  --accent: #222227;
+  --accent-foreground: #f7f7f9;
+  --border: #242428;
+  --input: #34343a;
+  --ring: #eaeaef;
 }
 
-/* D · 青竹（Radix Sage / 宋瓷竹纸）：极低彩度天青纸 + 松烟深墨 + 青釉点缀 */
+/* D · 松烟（Kinfolk / Sage）：清透淡青白 + 松烟墨 + 沉静松柏绿 */
 html[data-theme="moss"] {
-  --rail: #ecf1ee;
-  --rail-foreground: #17201c;
-  --rail-muted: #515e58;
-  --rail-border: #dce4df;
-  --background: #f5f8f6;
-  --foreground: #17201c;
-  --card: #fbfcfb;
-  --card-foreground: #17201c;
-  --popover: #fbfcfb;
-  --popover-foreground: #17201c;
-  --primary: #1f6e60;
+  --rail: #edf3ee;
+  --rail-foreground: #1a241e;
+  --rail-muted: #58685f;
+  --rail-border: #dfeae2;
+  --background: #f6f9f6;
+  --foreground: #1a241e;
+  --card: #fcfdfc;
+  --card-foreground: #1a241e;
+  --popover: #fcfdfc;
+  --popover-foreground: #1a241e;
+  --primary: #2a6f58;
   --primary-foreground: #f8fcfa;
-  --secondary: #e7eeea;
-  --secondary-foreground: #1d2823;
-  --muted: #eaf0ed;
-  --muted-foreground: #515e58;
-  --accent: #e3ece7;
-  --accent-foreground: #17201c;
-  --border: #dce4df;
-  --input: #cfdad3;
-  --ring: #1f6e60;
+  --secondary: #eaf1ec;
+  --secondary-foreground: #202d26;
+  --muted: #eef4f0;
+  --muted-foreground: #58685f;
+  --accent: #e5eee8;
+  --accent-foreground: #1a241e;
+  --border: #dfeae2;
+  --input: #d2e0d6;
+  --ring: #2a6f58;
 }
 
-/* D · 青竹深色：深松石板 + 竹雾柔白 + 翠青釉色 */
+/* D · 松烟深色：深松夜底 + 竹雾白 + 翡翠青 */
 html[data-theme="moss"].dark {
-  --rail: #0e1311;
-  --rail-foreground: #dae2de;
-  --rail-muted: #8c9b94;
-  --rail-border: #202925;
-  --background: #131816;
-  --foreground: #dae2de;
-  --card: #1b221f;
-  --card-foreground: #dae2de;
-  --popover: #1f2723;
-  --popover-foreground: #dae2de;
-  --primary: #55b4a3;
-  --primary-foreground: #0e1d1a;
-  --secondary: #26302c;
-  --secondary-foreground: #dae2de;
-  --muted: #171d1b;
-  --muted-foreground: #8c9b94;
-  --accent: #232d29;
-  --accent-foreground: #e5ece9;
-  --border: #252f2b;
-  --input: #33403b;
-  --ring: #55b4a3;
+  --rail: #0c110e;
+  --rail-foreground: #dce5df;
+  --rail-muted: #8a9c92;
+  --rail-border: #1e2922;
+  --background: #111714;
+  --foreground: #dce5df;
+  --card: #18201c;
+  --card-foreground: #dce5df;
+  --popover: #1d2722;
+  --popover-foreground: #dce5df;
+  --primary: #5cb898;
+  --primary-foreground: #0d1c16;
+  --secondary: #232f28;
+  --secondary-foreground: #dce5df;
+  --muted: #151c18;
+  --muted-foreground: #8a9c92;
+  --accent: #202b25;
+  --accent-foreground: #e7efe9;
+  --border: #222e27;
+  --input: #304037;
+  --ring: #5cb898;
 }
 
-/* E · 雾蓝（Readwise Slate / Nord）：北欧冷雾纸面 + 深岩蓝墨 + 钢蓝点缀 */
+/* E · 晴岚（Nordic Ice / Linear）：清冽冰白 + 深岩蓝墨 + 靛青蓝 */
 html[data-theme="tide"] {
-  --rail: #ebf0f5;
-  --rail-foreground: #161f29;
-  --rail-muted: #505d6b;
-  --rail-border: #dce3ec;
-  --background: #f4f7fa;
-  --foreground: #161f29;
-  --card: #fafcfe;
-  --card-foreground: #161f29;
-  --popover: #fafcfe;
-  --popover-foreground: #161f29;
-  --primary: #245a87;
-  --primary-foreground: #f8fbfe;
-  --secondary: #e6edf4;
-  --secondary-foreground: #1c2733;
-  --muted: #e9eff6;
-  --muted-foreground: #505d6b;
-  --accent: #e2eaf2;
-  --accent-foreground: #161f29;
-  --border: #dce3ec;
-  --input: #cfd8e3;
-  --ring: #245a87;
+  --rail: #eef2f7;
+  --rail-foreground: #16202a;
+  --rail-muted: #5b6877;
+  --rail-border: #e1e7f0;
+  --background: #f7f9fc;
+  --foreground: #16202a;
+  --card: #ffffff;
+  --card-foreground: #16202a;
+  --popover: #ffffff;
+  --popover-foreground: #16202a;
+  --primary: #3b5ccc;
+  --primary-foreground: #ffffff;
+  --secondary: #ebf0f7;
+  --secondary-foreground: #1e2a37;
+  --muted: #eff3f8;
+  --muted-foreground: #5b6877;
+  --accent: #e6ecf5;
+  --accent-foreground: #16202a;
+  --border: #e1e7f0;
+  --input: #d3dce9;
+  --ring: #3b5ccc;
 }
 
-/* E · 雾蓝深色：极夜岩蓝 + 冰雾白字 + 晴霜蓝 */
+/* E · 晴岚深色（Tokyo Night 灵感）：深海午夜蓝 + 冰雾白 + 晴霜靛蓝 */
 html[data-theme="tide"].dark {
-  --rail: #0f141a;
-  --rail-foreground: #d9e1ea;
-  --rail-muted: #8d9ca9;
-  --rail-border: #212b36;
-  --background: #141a21;
-  --foreground: #d9e1ea;
-  --card: #1c242d;
-  --card-foreground: #d9e1ea;
-  --popover: #202934;
-  --popover-foreground: #d9e1ea;
-  --primary: #6ba4d4;
-  --primary-foreground: #0f1a24;
-  --secondary: #27323f;
-  --secondary-foreground: #d9e1ea;
-  --muted: #181f27;
-  --muted-foreground: #8d9ca9;
-  --accent: #242e3b;
-  --accent-foreground: #e4ecf3;
-  --border: #26313d;
-  --input: #344353;
-  --ring: #6ba4d4;
+  --rail: #0b0f14;
+  --rail-foreground: #dde5ee;
+  --rail-muted: #8b99aa;
+  --rail-border: #1d2631;
+  --background: #10151c;
+  --foreground: #dde5ee;
+  --card: #161d26;
+  --card-foreground: #dde5ee;
+  --popover: #1b2430;
+  --popover-foreground: #dde5ee;
+  --primary: #7aa2f7;
+  --primary-foreground: #0d1626;
+  --secondary: #222c39;
+  --secondary-foreground: #dde5ee;
+  --muted: #141b24;
+  --muted-foreground: #8b99aa;
+  --accent: #1f2936;
+  --accent-foreground: #e8eef5;
+  --border: #222c38;
+  --input: #303e50;
+  --ring: #7aa2f7;
 }
 
-/* F · 暖沙（Apple Books Calm / Sepia）：羊皮古籍纸 + 深焙咖啡墨 + 书签铜褐 */
+/* F · 杏仁（Apple Books Sepia）：温润杏仁纸 + 深焙咖啡墨 + 焦糖琥珀 */
 html[data-theme="clay"] {
-  --rail: #ede4d3;
-  --rail-foreground: #221b15;
-  --rail-muted: #61564b;
-  --rail-border: #e1d6c3;
-  --background: #f6efe2;
-  --foreground: #221b15;
-  --card: #faf5ec;
-  --card-foreground: #221b15;
-  --popover: #faf5ec;
-  --popover-foreground: #221b15;
-  --primary: #995120;
-  --primary-foreground: #fdf9f3;
-  --secondary: #eae0ce;
-  --secondary-foreground: #2b231b;
-  --muted: #ece3d3;
-  --muted-foreground: #61564b;
-  --accent: #e6dbc8;
-  --accent-foreground: #221b15;
-  --border: #e1d6c3;
-  --input: #d5c8b2;
-  --ring: #995120;
+  --rail: #efe7d7;
+  --rail-foreground: #2a2018;
+  --rail-muted: #6e5f51;
+  --rail-border: #e5dac6;
+  --background: #f7f1e5;
+  --foreground: #2a2018;
+  --card: #fcf8f0;
+  --card-foreground: #2a2018;
+  --popover: #fcf8f0;
+  --popover-foreground: #2a2018;
+  --primary: #a45a2a;
+  --primary-foreground: #fdf9f4;
+  --secondary: #ede4d3;
+  --secondary-foreground: #31261d;
+  --muted: #f0e8d9;
+  --muted-foreground: #6e5f51;
+  --accent: #e9dfc9;
+  --accent-foreground: #2a2018;
+  --border: #e5dac6;
+  --input: #d9cbb3;
+  --ring: #a45a2a;
 }
 
-/* F · 暖沙深色：深焙夜读底 + 羊皮暖白 + 琥珀书签 */
+/* F · 杏仁深色：暖咖暗夜 + 羊皮暖白 + 琥珀金 */
 html[data-theme="clay"].dark {
-  --rail: #13100e;
-  --rail-foreground: #dfd6ca;
-  --rail-muted: #9b9084;
-  --rail-border: #28221d;
-  --background: #191512;
-  --foreground: #dfd6ca;
-  --card: #221d19;
-  --card-foreground: #dfd6ca;
-  --popover: #27211c;
-  --popover-foreground: #dfd6ca;
-  --primary: #d89056;
-  --primary-foreground: #1f140b;
-  --secondary: #312a24;
-  --secondary-foreground: #dfd6ca;
-  --muted: #1d1815;
-  --muted-foreground: #9b9084;
-  --accent: #2d2620;
-  --accent-foreground: #eae2d7;
-  --border: #2e2721;
-  --input: #3e352d;
-  --ring: #d89056;
+  --rail: #120f0c;
+  --rail-foreground: #e5dcd0;
+  --rail-muted: #9d9082;
+  --rail-border: #27211a;
+  --background: #181410;
+  --foreground: #e5dcd0;
+  --card: #211c17;
+  --card-foreground: #e5dcd0;
+  --popover: #26201a;
+  --popover-foreground: #e5dcd0;
+  --primary: #dfa064;
+  --primary-foreground: #1e1309;
+  --secondary: #302820;
+  --secondary-foreground: #e5dcd0;
+  --muted: #1c1713;
+  --muted-foreground: #9d9082;
+  --accent: #2c241d;
+  --accent-foreground: #efe8de;
+  --border: #2e261f;
+  --input: #3e342a;
+  --ring: #dfa064;
 }
 
 @layer base {

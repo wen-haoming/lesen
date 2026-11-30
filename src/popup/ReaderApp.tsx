@@ -1,6 +1,5 @@
-import { createContext, lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createContext, lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
-import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Toaster } from "@/components/ui/sonner";
 import { mergeAppearance, resolveColorScheme } from "@/lib/appearance";
@@ -38,8 +37,6 @@ function isDevPreviewTools(): boolean {
 
 export function ReaderApp({ reader }: { reader: SharedReader }) {
   const [readerMode, setReaderMode] = useState<ReaderMode>(initialReaderMode);
-  const [searchOpen, setSearchOpen] = useState(false);
-  const searchInputRef = useRef<HTMLInputElement>(null);
   const [addOpen, setAddOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsSection, setSettingsSection] = useState<SettingsSection>("appearance");
@@ -69,16 +66,6 @@ export function ReaderApp({ reader }: { reader: SharedReader }) {
   }, []);
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
-        if (readerMode !== "subscriptions" || !hasSources) return;
-        event.preventDefault();
-        setSearchOpen((prev) => {
-          const next = !prev;
-          if (!next && reader.state.settings.query) reader.setQuery("");
-          return next;
-        });
-        return;
-      }
       if (event.metaKey || event.ctrlKey || event.altKey || event.key.toLowerCase() !== "r") return;
       const target = event.target as HTMLElement | null;
       if (
@@ -97,12 +84,7 @@ export function ReaderApp({ reader }: { reader: SharedReader }) {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [hasSources, reader.refresh, reader.setQuery, reader.state.settings.query, readerMode]);
-  useEffect(() => {
-    if (!searchOpen) return;
-    const frame = requestAnimationFrame(() => searchInputRef.current?.focus());
-    return () => cancelAnimationFrame(frame);
-  }, [searchOpen]);
+  }, [reader.refresh, readerMode]);
 
   const activateFeed = useCallback(async (key: string) => {
     const currentKey = reader.isAllFeed ? FEED_ALL : reader.activeFeedKey;
@@ -114,7 +96,10 @@ export function ReaderApp({ reader }: { reader: SharedReader }) {
     const keys = reader.isAllFeed ? reader.feedList.map((p) => p.key) : [reader.activeFeedKey];
     return keys.length > 0 && keys.every((key) => reader.state.timelinePaging[key]?.done);
   }, [reader.activeFeedKey, reader.feedList, reader.isAllFeed, reader.state.timelinePaging]);
-  const showSearch = searchOpen || !!reader.state.settings.query;
+  useEffect(() => {
+    if (reader.state.settings.query) reader.setQuery("");
+  }, [reader.setQuery, reader.state.settings.query]);
+
   const statusLine = [reader.countLabel, reader.syncLabel].filter(Boolean).join(" · ");
   const showDevChrome = Boolean(import.meta.env.DEV && reader.state.previewMode && DevPreviewChrome);
 
@@ -201,16 +186,13 @@ export function ReaderApp({ reader }: { reader: SharedReader }) {
         onOpenSettings={() => { setSettingsSection("appearance"); setSettingsOpen(true); }}
         onOpenAccount={() => { setSettingsSection("account"); setSettingsOpen(true); }} onOpenHome={openHomePage}
         onRefresh={readerMode === "subscriptions" ? () => void reader.refresh() : () => window.dispatchEvent(new Event("owlivo-refresh-square-hot"))}
-        refreshing={readerMode === "subscriptions" ? reader.state.refreshing : squareRefreshing} shellMode={reader.shellMode} onSwitchSurface={() => void reader.switchSurface()}
-        searchActive={showSearch}
-        onToggleSearch={hasSources ? () => setSearchOpen((prev) => { const next = !prev; if (!next && reader.state.settings.query) reader.setQuery(""); return next; }) : undefined} />
+        refreshing={readerMode === "subscriptions" ? reader.state.refreshing : squareRefreshing} shellMode={reader.shellMode} onSwitchSurface={() => void reader.switchSurface()} />
       <div className={cn("min-h-0 min-w-0 flex-1 flex-col", readerMode === "subscriptions" ? "flex" : "hidden")} aria-hidden={readerMode !== "subscriptions"}>
         <div className="relative z-10 shrink-0 bg-background">
           <SourceStrip feedList={reader.feedList} activeFeedKey={reader.activeFeedKey} isAllFeed={reader.isAllFeed}
             refreshing={reader.state.refreshing} timelines={reader.state.timelines} timelineAck={reader.state.timelineAck}
             syncLabel={reader.syncLabel} onSelectAll={() => void activateFeed(FEED_ALL)} onSelectFeed={(key) => void activateFeed(key)}
             onRemoveFeed={(key) => void reader.removeSource(key)} onReorderFeed={(fromKey, toKey) => void reader.reorderSources(fromKey, toKey)} onAdd={() => { if (showHomeAddPanel) return; setAddOpen(true); void reader.probeSessions(true); }} />
-          {showSearch ? <div className="shrink-0 px-4 pb-2"><Input ref={searchInputRef} id="q" type="search" placeholder="搜索正文或引用" autoComplete="off" spellCheck={false} aria-label="搜索帖子" value={reader.state.settings.query} onChange={(event) => reader.setQuery(event.target.value)} onKeyDown={(event) => { if (event.key === "Escape") { event.preventDefault(); if (reader.state.settings.query) reader.setQuery(""); setSearchOpen(false); } }} className="h-7 rounded-[7px] border-border/70 bg-muted/40 text-[11.5px] focus-visible:bg-background" /></div> : null}
           <div className="sr-only" aria-live="polite">{reader.state.notice ? "" : statusLine}</div>
           {reader.state.notice ? <Alert className="mx-4 mb-1 shrink-0 border-0 bg-muted/60 px-2.5 py-1 text-[10.5px] leading-[1.5] [&>svg]:hidden" role="status" aria-live="polite"><AlertDescription className="text-[10.5px] text-muted-foreground">{reader.state.notice}</AlertDescription></Alert> : null}
           <div aria-hidden="true" className="reader-chrome-fade pointer-events-none absolute inset-x-0 bottom-0 h-3 translate-y-full" />

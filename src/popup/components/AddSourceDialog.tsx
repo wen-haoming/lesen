@@ -635,8 +635,7 @@ export function AddSourcePanel({
         ? "@" +
           candidate.id +
           (candidate.followers ? " · " + shortCount(candidate.followers) + " 粉丝" : "")
-        : platformLabel(platform) +
-          " · " +
+        : "ID " +
           candidate.id +
           (candidate.followers ? " · " + shortCount(candidate.followers) + " 粉丝" : "");
     const label = candidate.name || candidate.id;

@@ -109,7 +109,7 @@ function installWeiboImageRefererRule() {
           condition: {
             initiatorDomains: [chrome.runtime.id],
             requestDomains: ["weibo.com"],
-            resourceTypes: ["xmlhttprequest"],
+            resourceTypes: ["xmlhttprequest", "other"],
           },
         },
         {
@@ -125,7 +125,7 @@ function installWeiboImageRefererRule() {
           condition: {
             initiatorDomains: [chrome.runtime.id],
             requestDomains: ["weibo.cn"],
-            resourceTypes: ["xmlhttprequest"],
+            resourceTypes: ["xmlhttprequest", "other"],
           },
         },
         {
@@ -209,7 +209,16 @@ function registerOnInstalledListener() {
       };
     if (Object.keys(patch).length) await chrome.storage.local.set(patch);
     await chrome.storage.local.remove(["read", "star", "posts", "lastSync"]);
-    if (details && details.reason === "update") await chrome.storage.local.remove("platformRequestState");
+    if (details && (details.reason === "update" || details.reason === "install")) {
+      await ensureGuardedRequestReady();
+      guardedRequestBackoff.clear();
+      platformPolicyStates.clear();
+      guardedRequestHistory.clear();
+      guardedRequestLastAt.clear();
+      platformRiskRegistrations.clear();
+      platformRecentResponses.clear();
+      await chrome.storage.local.remove(["platformRequestState", "timelineError"]);
+    }
     void ensureSidePanel();
   });
 }
@@ -1040,7 +1049,7 @@ function findWeiboTab() {
   });
 }
 
-/** 在已打开的微博页 MAIN world 请求，Origin 为 weibo.com，可避开扩展后台 403 */
+/** 在已打开的微博页 MAIN world 请求，使用同源上下文与页面凭据 */
 async function fetchWeiboJsonViaTab(url, referer) {
   const initialPenalty = guardedRequestBackoff.get("weibo");
   if (initialPenalty && initialPenalty.until > Date.now()) {
@@ -1066,12 +1075,18 @@ async function fetchWeiboJsonViaTab(url, referer) {
         target: { tabId: tab.id },
         world: "MAIN",
         func: async (fetchUrl, pageReferer, token) => {
+          const rawCookie =
+            typeof document !== "undefined" && typeof document.cookie === "string"
+              ? document.cookie
+              : "";
+          const cookieMatch = rawCookie.match(/(?:^|;\s*)XSRF-TOKEN=([^;]+)/);
+          const effectiveToken = (cookieMatch && decodeURIComponent(cookieMatch[1])) || token;
           const headers = {
             Accept: "application/json, text/plain, */*",
             "X-Requested-With": "XMLHttpRequest",
             Referer: String(pageReferer || location.origin + "/"),
           };
-          if (token) headers["X-XSRF-TOKEN"] = String(token);
+          if (effectiveToken) headers["X-XSRF-TOKEN"] = String(effectiveToken);
           const response = await fetch(fetchUrl, {
             // The request runs in the already logged-in Weibo tab. Omitting
             // credentials makes Weibo answer with ok=-100 even though the tab
@@ -1094,6 +1109,124 @@ async function fetchWeiboJsonViaTab(url, referer) {
       if (!result.ok) throw new Error("HTTP " + result.status);
       if (/^\s*</.test(result.text) || /<html\b/i.test(result.text)) throw new Error("NON_JSON");
       try { return JSON.parse(result.text); } catch { throw new Error("NON_JSON"); }
+    },
+    { force: true },
+  );
+  if (!guarded.ok) {
+    const failure = new Error(guarded.error || guarded.reason);
+    failure.platformPause = !!guarded.platformPause;
+    failure.retryAfterMs = guarded.retryAfterMs;
+    throw failure;
+  }
+  return guarded.value;
+}
+
+/** 未打开微博标签页时，用最小化临时窗口在 weibo.com 同源上下文拉取 JSON，完成后立刻关闭。 */
+async function fetchWeiboJsonViaOwnedWindow(url, referer) {
+  const initialPenalty = guardedRequestBackoff.get("weibo");
+  if (initialPenalty && initialPenalty.until > Date.now()) {
+    const error = new Error("平台暂时限制了请求，请稍后再试");
+    error.platformPause = true;
+    error.retryAfterMs = initialPenalty.until - Date.now();
+    throw error;
+  }
+  const parsed = new URL(String(url));
+  if (
+    !/^https:$/.test(parsed.protocol) ||
+    !/(^|\.)weibo\.com$|(^|\.)weibo\.cn$/i.test(parsed.hostname)
+  )
+    throw new Error("WEIBO_URL_NOT_ALLOWED");
+  const pageUrl =
+    typeof referer === "string" && /^https:\/\/(?:[^/]*\.)?weibo\.com\//i.test(referer)
+      ? referer
+      : WEIBO_HOME;
+  const guarded = await runGuardedPlatformRequest(
+    "weibo",
+    parsed.href,
+    async () => {
+      let ownedWindowId;
+      let ownedTabId;
+      try {
+        let tab;
+        if (chrome.windows && typeof chrome.windows.create === "function") {
+          try {
+            const hiddenWindow = await chrome.windows.create({
+              url: pageUrl,
+              type: "popup",
+              focused: false,
+              state: "minimized",
+            });
+            ownedWindowId = hiddenWindow && hiddenWindow.id;
+            tab =
+              (hiddenWindow && hiddenWindow.tabs && hiddenWindow.tabs[0]) ||
+              (ownedWindowId ? await chrome.tabs.query({ windowId: ownedWindowId }) : null)?.[0];
+          } catch {
+            tab = await chrome.tabs.create({ url: pageUrl, active: false });
+          }
+        } else {
+          tab = await chrome.tabs.create({ url: pageUrl, active: false });
+        }
+        ownedTabId = tab && tab.id;
+        if (!ownedTabId) throw new Error("WEIBO_TAB_OPEN_FAILED");
+        await waitForComplete(ownedTabId, 16000);
+        await sleep(350);
+        const xsrf = await readWeiboXsrfToken();
+        const [{ result, error } = {}] = await chrome.scripting.executeScript({
+          target: { tabId: ownedTabId },
+          world: "MAIN",
+          func: async (fetchUrl, pageReferer, token) => {
+            const rawCookie =
+              typeof document !== "undefined" && typeof document.cookie === "string"
+                ? document.cookie
+                : "";
+            const cookieMatch = rawCookie.match(/(?:^|;\s*)XSRF-TOKEN=([^;]+)/);
+            const effectiveToken = (cookieMatch && decodeURIComponent(cookieMatch[1])) || token;
+            const headers = {
+              Accept: "application/json, text/plain, */*",
+              "X-Requested-With": "XMLHttpRequest",
+              Referer: String(pageReferer || location.origin + "/"),
+            };
+            if (effectiveToken) headers["X-XSRF-TOKEN"] = String(effectiveToken);
+            const response = await fetch(fetchUrl, {
+              credentials: "include",
+              cache: "no-store",
+              headers,
+            });
+            return {
+              status: response.status,
+              ok: response.ok,
+              text: await response.text(),
+              retryAfter: response.headers.get("Retry-After") || "",
+            };
+          },
+          args: [parsed.href, pageUrl, xsrf],
+        });
+        if (error) throw new Error(String(error.message || error));
+        if (!result || typeof result.text !== "string") throw new Error("NON_JSON");
+        const risk = riskDetails(result.status, result.text, { get: () => result.retryAfter });
+        if (risk) return { __platformRisk: risk };
+        if (!result.ok) throw new Error("HTTP " + result.status);
+        if (/^\s*</.test(result.text) || /<html\b/i.test(result.text)) throw new Error("NON_JSON");
+        try {
+          return JSON.parse(result.text);
+        } catch {
+          throw new Error("NON_JSON");
+        }
+      } finally {
+        if (Number.isInteger(ownedWindowId) && chrome.windows && typeof chrome.windows.remove === "function") {
+          try {
+            await chrome.windows.remove(ownedWindowId);
+          } catch {
+            /* 临时窗口可能已被系统回收 */
+          }
+        } else if (Number.isInteger(ownedTabId)) {
+          try {
+            await chrome.tabs.remove(ownedTabId);
+          } catch {
+            /* 临时标签页可能已被系统回收 */
+          }
+        }
+      }
     },
     { force: true },
   );
@@ -1473,8 +1606,8 @@ async function fetchWeiboMobileJsonInPage(url, tabId) {
   return run;
 }
 
-/** 移动站关注接口接受已登录 Cookie，不需要打开微博页面。 */
-async function fetchWeiboMobileJson(url) {
+/** 移动站接口：已登录时可附带 Cookie，不需要打开微博页面。 */
+async function fetchWeiboMobileJson(url, opts) {
   const initialPenalty = guardedRequestBackoff.get("weibo");
   if (initialPenalty && initialPenalty.until > Date.now()) {
     const error = new Error("平台暂时限制了请求，请稍后再试");
@@ -1485,9 +1618,10 @@ async function fetchWeiboMobileJson(url) {
   const parsed = new URL(String(url));
   if (!/^https:$/.test(parsed.protocol) || !/(^|\.)weibo\.cn$/i.test(parsed.hostname))
     throw new Error("WEIBO_URL_NOT_ALLOWED");
+  const credentials = opts && opts.includeCredentials ? "include" : "omit";
   const guarded = await runGuardedPlatformRequest("weibo", parsed.href, async () => {
     const response = await fetch(parsed.href, {
-      credentials: "omit",
+      credentials,
       cache: "no-store",
       headers: {
         Accept: "application/json, text/plain, */*",
@@ -1534,7 +1668,7 @@ async function readWeiboFollowingFromMobile(selfUid) {
     if (all.size) break;
     for (let page = 1; page <= 3; page++) {
       try {
-        const data = await fetchWeiboMobileJson(buildUrl(page));
+        const data = await fetchWeiboMobileJson(buildUrl(page), { includeCredentials: true });
         if (data && (Number(data.code) === 300011 || Number(data.error_code) === 300011)) {
           const msg = String(data.msg || data.message || data.code);
           await registerPlatformRisk("weibo", 0);
@@ -1933,13 +2067,14 @@ function publicWeiboStatusList(data) {
   return out;
 }
 
-async function fetchWeiboPublicTimeline(uid, page, sinceId) {
+async function fetchWeiboPublicTimeline(uid, page, sinceId, opts) {
   if (typeof fetchWeiboMobileJson !== "function") return null;
   const id = pickWeiboUid(uid);
   if (!id) return null;
   const pageNo = Math.max(1, Number(page) || 1);
+  const includeCredentials = !!(opts && opts.includeCredentials);
   // 未登录时微博只放开第一页，继续翻页会转到登录校验。不再追这次校验，直接告诉阅读器。
-  if (pageNo > 1) {
+  if (pageNo > 1 && !includeCredentials) {
     return { posts: [], hasMore: false, limited: true };
   }
   const cursor = String(sinceId || "").trim();
@@ -1963,7 +2098,15 @@ async function fetchWeiboPublicTimeline(uid, page, sinceId) {
     if (!useCursor) params.set("page", String(pageNo));
     const url = "https://m.weibo.cn/api/container/getIndex?" + params.toString();
     try {
-      const data = await fetchWeiboMobileJson(url);
+      const tryAnonymousFirst = pageNo === 1;
+      let data = await fetchWeiboMobileJson(url, {
+        includeCredentials: tryAnonymousFirst ? false : includeCredentials,
+      });
+      if (tryAnonymousFirst && includeCredentials && Number(data && data.ok) === -100) {
+        data = await fetchWeiboMobileJson(url, { includeCredentials: true });
+      } else if (!tryAnonymousFirst && includeCredentials && Number(data && data.ok) === -100 && pageNo === 1) {
+        data = await fetchWeiboMobileJson(url, { includeCredentials: false });
+      }
       const raw = publicWeiboStatusList(data);
       const posts = raw.map((item) => minimalWeiboPost(item, id)).filter(Boolean);
       if (Number(data && data.ok) === -100) {
@@ -1990,12 +2133,24 @@ async function fetchWeiboTimeline(uid, page, sinceId) {
   const id = pickWeiboUid(uid);
   if (!id) return { ok: false, error: "BAD_USER_ID" };
   const pageNo = Math.max(1, Number(page) || 1);
-  // 免登录优先：未登录微博时直接走公开移动站接口，不先打必返 ok=-100 的私有接口。
   const weiboSession =
     typeof readWeiboSession === "function" ? await readWeiboSession().catch(() => null) : null;
-  if (weiboSession && weiboSession.status !== "logged-in") {
+  const weiboXsrf =
+    weiboSession && weiboSession.status === "logged-in" && typeof readWeiboXsrfToken === "function"
+      ? await readWeiboXsrfToken().catch(() => "")
+      : "mock";
+  const url =
+    "https://weibo.com/ajax/statuses/mymblog?uid=" +
+    encodeURIComponent(id) +
+    "&page=" +
+    pageNo +
+    "&feature=0";
+  const referer = "https://weibo.com/u/" + id;
+  if (weiboSession && weiboSession.status !== "logged-in" && typeof fetchWeiboPublicTimeline === "function") {
     try {
-      const publicResult = await fetchWeiboPublicTimeline(id, pageNo, sinceId);
+      const publicResult = await fetchWeiboPublicTimeline(id, pageNo, sinceId, {
+        includeCredentials: false,
+      });
       if (publicResult && publicResult.limited) {
         return { ok: false, limited: true, error: "微博限制了继续加载，未登录只能看最近一页" };
       }
@@ -2031,12 +2186,113 @@ async function fetchWeiboTimeline(uid, page, sinceId) {
       return failed;
     }
   }
-  const url =
-    "https://weibo.com/ajax/statuses/mymblog?uid=" +
-    encodeURIComponent(id) +
-    "&page=" +
-    pageNo +
-    "&feature=0";
+  if (weiboSession && weiboSession.status === "logged-in") {
+    let triedTabSuccess = false;
+    if (typeof findWeiboTab === "function" && typeof fetchWeiboJsonViaTab === "function") {
+      const openTab = await findWeiboTab().catch(() => null);
+      if (openTab && openTab.id) {
+        try {
+          const tabData = await fetchWeiboJsonViaTab(url, referer);
+          if (tabData && typeof tabData === "object" && Number(tabData.ok) === 1) {
+            const list = Array.isArray(tabData?.data?.list)
+              ? tabData.data.list
+              : Array.isArray(tabData?.list)
+                ? tabData.list
+                : [];
+            const posts = list.map((raw) => minimalWeiboPost(raw, id)).filter(Boolean);
+            const success = { ok: true, posts, hasMore: list.length >= 10, page: pageNo };
+            finishGuardedRequest("weibo", success);
+            triedTabSuccess = true;
+            return success;
+          }
+        } catch (tabError) {
+          if (tabError && tabError.platformPause) {
+            const failed = {
+              ok: false,
+              error: String(tabError.message || tabError),
+              retryAfterMs: Number(tabError.retryAfterMs) || 0,
+              platformPause: true,
+              riskHandled: true,
+            };
+            finishGuardedRequest("weibo", failed, "timeline");
+            return failed;
+          }
+        }
+      }
+    }
+    if (!triedTabSuccess && typeof fetchWeiboJsonViaOwnedWindow === "function") {
+      try {
+        const winData = await fetchWeiboJsonViaOwnedWindow(url, referer);
+        if (winData && typeof winData === "object" && Number(winData.ok) === 1) {
+          const list = Array.isArray(winData?.data?.list)
+            ? winData.data.list
+            : Array.isArray(winData?.list)
+              ? winData.list
+              : [];
+          const posts = list.map((raw) => minimalWeiboPost(raw, id)).filter(Boolean);
+          const success = { ok: true, posts, hasMore: list.length >= 10, page: pageNo };
+          finishGuardedRequest("weibo", success);
+          return success;
+        }
+      } catch (winError) {
+        if (winError && winError.platformPause) {
+          const failed = {
+            ok: false,
+            error: String(winError.message || winError),
+            retryAfterMs: Number(winError.retryAfterMs) || 0,
+            platformPause: true,
+            riskHandled: true,
+          };
+          finishGuardedRequest("weibo", failed, "timeline");
+          return failed;
+        }
+      }
+    }
+    if (typeof fetchWeiboPublicTimeline === "function") {
+      try {
+        const publicResult = await fetchWeiboPublicTimeline(id, pageNo, sinceId, {
+          includeCredentials: true,
+        });
+        if (publicResult && publicResult.limited) {
+          return { ok: false, limited: true, error: "微博限制了继续加载，请打开微博页面后重试" };
+        }
+        if (publicResult && publicResult.posts.length) {
+          const success = {
+            ok: true,
+            posts: publicResult.posts,
+            hasMore: publicResult.hasMore,
+            page: pageNo,
+            sinceId: publicResult.sinceId || "",
+            public: true,
+          };
+          finishGuardedRequest("weibo", success);
+          return success;
+        }
+        if (!weiboXsrf) {
+          const failed = { ok: false, error: "微博接口暂时受限，请稍后重试或打开微博页面刷新" };
+          finishGuardedRequest("weibo", failed, "timeline");
+          return failed;
+        }
+      } catch (error) {
+        if ((error && error.platformPause) || !weiboXsrf) {
+          const msg = String((error && error.message) || error);
+          const failed = {
+            ok: false,
+            error: error && error.platformPause
+              ? msg
+              : /RATE_LIMITED/i.test(msg)
+                ? "请求过于频繁，请稍后再试"
+                : "微博接口暂时受限，请稍后重试或打开微博页面刷新",
+            retryAfterMs: Number(error && error.retryAfterMs) || 0,
+            platformPause: !!(error && error.platformPause),
+            riskHandled: !!(error && error.platformPause),
+          };
+          finishGuardedRequest("weibo", failed, "timeline");
+          return failed;
+        }
+      }
+    }
+  }
   try {
     let data = await fetchWeiboJson(url, "https://weibo.com/u/" + id);
     // Weibo frequently returns ok=-100 to extension-origin requests while
@@ -2057,7 +2313,9 @@ async function fetchWeiboTimeline(uid, page, sinceId) {
     }
     if (data && typeof data === "object" && Number(data.ok) !== 1 && pageNo === 1) {
       try {
-        const publicResult = await fetchWeiboPublicTimeline(id, pageNo, sinceId);
+        const publicResult = await fetchWeiboPublicTimeline(id, pageNo, sinceId, {
+          includeCredentials: true,
+        });
         if (publicResult && publicResult.limited) {
           return { ok: false, limited: true, error: "微博限制了继续加载，未登录只能看最近一页" };
         }
@@ -2100,7 +2358,9 @@ async function fetchWeiboTimeline(uid, page, sinceId) {
   } catch (error) {
     if (!(error && error.platformPause) && pageNo === 1) {
       try {
-        const publicResult = await fetchWeiboPublicTimeline(id, pageNo, sinceId);
+        const publicResult = await fetchWeiboPublicTimeline(id, pageNo, sinceId, {
+          includeCredentials: true,
+        });
         if (publicResult && publicResult.limited) {
           return { ok: false, limited: true, error: "微博限制了继续加载，未登录只能看最近一页" };
         }

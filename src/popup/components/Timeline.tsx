@@ -15,6 +15,7 @@ import {
   Heart,
   List,
   MessageCircle,
+  RefreshCw,
   Repeat2,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -246,6 +247,7 @@ const PostRow = memo(function PostRow({
   kbdFocused,
   hiddenMediaKeys,
   onHideMedia,
+  columnPlatform,
 }: {
   post: Post;
   person?: FeedPerson;
@@ -413,7 +415,7 @@ const PostRow = memo(function PostRow({
               <span className="truncate font-semibold tracking-[-0.01em] text-foreground text-[length:var(--author-size,13.5px)]">
                 {displayName}
               </span>
-              <PlatformBadge platform={platform} label={platformLabel} />
+              {!columnPlatform ? <PlatformBadge platform={platform} label={platformLabel} /> : null}
               <span className="ml-auto flex shrink-0 items-center gap-0.5 pl-2">
                 {timeElement}
                 {actionButtons}
@@ -550,7 +552,10 @@ export function Timeline({
   loadingMore: boolean;
   refreshing: boolean;
   loadMoreDone: boolean;
-  timelineError: Record<string, { error?: string }>;
+  timelineError: Record<
+    string,
+    { error?: string; at?: number; retryAfterMs?: number; platformPause?: boolean }
+  >;
   onOpen: (post: Post) => void;
   onScrollNearEnd: () => void;
   scrollToTopToken?: number;
@@ -640,7 +645,13 @@ export function Timeline({
     try {
       const delta =
         el.getBoundingClientRect().top - scroller.getBoundingClientRect().top - offset;
-      if (Math.abs(delta) > 1) scroller.scrollTop += delta;
+      if (Math.abs(delta) > 1) {
+        scroller.dataset.anchorAdjusting = "1";
+        scroller.scrollTop += delta;
+        requestAnimationFrame(() => {
+          delete scroller.dataset.anchorAdjusting;
+        });
+      }
       lastScrollRef.current = scroller.scrollTop;
       scrollTopRef.current = scroller.scrollTop;
       const nextCue = shouldShowFreshCue(freshCountRef.current, scroller.scrollTop);
@@ -944,8 +955,15 @@ export function Timeline({
     if (!scroller || typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(() => {
       const anchor = anchorRef.current;
-      // 前置钉住期间必须继续按原帖补偿延迟布局；仅回顶飞行时跳过，避免和滚动动画抢控制。
-      if (!anchor?.key || flyingToTopRef.current || (pinTopRef.current && !holdingPinRef.current)) return;
+      // 前置钉住期间必须继续按原帖补偿延迟布局；回顶飞行或同步滚动跟随期间跳过，避免把跟随列拉回旧锚点。
+      if (
+        !anchor?.key ||
+        flyingToTopRef.current ||
+        scroller.dataset.syncScrolling === "1" ||
+        (pinTopRef.current && !holdingPinRef.current)
+      ) {
+        return;
+      }
       applyAnchor(anchor.key, anchor.offset);
     });
     observer.observe(scroller);
@@ -984,15 +1002,34 @@ export function Timeline({
       />
     );
   } else if (!posts.length) {
-    const failure = !isAllFeed ? timelineError[activeFeedKey] : null;
-    if (failure) {
+    const failedFeed = !isAllFeed
+      ? timelineError[activeFeedKey]
+        ? { key: activeFeedKey, failure: timelineError[activeFeedKey] }
+        : null
+      : !refreshing && feedList.length > 0 && feedList.some((p) => Boolean(timelineError[p.key]))
+        ? (() => {
+            const hit = feedList.find((p) => Boolean(timelineError[p.key]));
+            return hit ? { key: hit.key, failure: timelineError[hit.key] } : null;
+          })()
+        : null;
+    if (failedFeed?.failure) {
       const failedPlatform =
-        personMap.get(activeFeedKey)?.platform || String(activeFeedKey).split(":")[0] || "平台";
-      const rawError = failure.error || "未知错误";
+        columnPlatform ||
+        personMap.get(failedFeed.key)?.platform ||
+        String(failedFeed.key).split(":")[0] ||
+        "平台";
+      const rawError = failedFeed.failure.error || "未知错误";
+      const retryAfterMs = Number(failedFeed.failure.retryAfterMs) || 0;
+      const failedAt = Number(failedFeed.failure.at) || 0;
+      const remainingMs = failedAt && retryAfterMs > 0 ? failedAt + retryAfterMs - Date.now() : 0;
+      const waitHint =
+        remainingMs > 15_000
+          ? `约 ${Math.max(1, Math.ceil(remainingMs / 60_000))} 分钟后再点刷新重试。`
+          : "点刷新按钮重试。";
       body = (
         <TimelineEmpty
           title="读取动态失败"
-          description={platformShort(failedPlatform) + "返回：" + rawError + "。点刷新按钮重试。"}
+          description={platformShort(failedPlatform) + "返回：" + rawError + "。" + waitHint}
         />
       );
     } else if (query) {
@@ -1086,6 +1123,7 @@ export function Timeline({
                   kbdFocused={focusedKey === anchorKey}
                   hiddenMediaKeys={hiddenMediaKeys}
                   onHideMedia={onHideMedia}
+                  columnPlatform={columnPlatform}
                 />
               );
             })}
@@ -1104,6 +1142,7 @@ export function Timeline({
   }
 
   const cueLabel = showFreshCue ? "已更新 " + freshCount + " 条" : "";
+  const showSyncingCue = refreshing && posts.length > 0 && !showFreshCue;
 
   return (
     <div className="relative min-h-0 flex-1">
@@ -1138,8 +1177,13 @@ export function Timeline({
           ) {
             onScrollNearEnd();
           }
+          if (el.dataset.syncScrolling === "1") {
+            // 同步滚动跟随列同步更新锚点，防止随后 ResizeObserver 把该列拉回旧位置引发反向跳动。
+            captureAnchor();
+            lastScrollRef.current = el.scrollTop;
+            return;
+          }
           if (
-            el.dataset.syncScrolling === "1" ||
             flyingToTopRef.current ||
             applyingAnchorRef.current ||
             restoringRef.current ||
@@ -1180,6 +1224,16 @@ export function Timeline({
           {body}
         </div>
       </div>
+      {showSyncingCue ? (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fresh-cue pointer-events-none absolute top-2.5 left-1/2 z-20 inline-flex h-7 -translate-x-1/2 items-center gap-1.5 rounded-full border border-border/80 bg-popover px-3 text-[11px] font-medium tracking-[0.01em] text-foreground"
+        >
+          <RefreshCw className="size-3 animate-spin text-primary" strokeWidth={2.1} aria-hidden="true" />
+          <span>正在同步最新动态…</span>
+        </div>
+      ) : null}
       {showFreshCue ? (
         <button
           type="button"

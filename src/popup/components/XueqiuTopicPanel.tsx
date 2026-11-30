@@ -60,6 +60,7 @@ export function XueqiuTopicPanel({
         !location.pathname.endsWith("home.html")),
   );
   const [expanded, setExpanded] = useState(false);
+  const [refreshingSquare, setRefreshingSquare] = useState(false);
   const selected = selectXueqiuTopic(rank.items, selection);
   useEffect(() => {
     if (!selected) return;
@@ -91,13 +92,18 @@ export function XueqiuTopicPanel({
   useEffect(() => {
     if (!active || preview) return;
     const onRefreshSquare = () => {
+      setRefreshingSquare(true);
       void trackSquareRefresh(async () => {
-        const previousWord = selectedRef.current;
-        await refreshRank();
-        const latestItems = hotHook.getSnapshot?.().items || rankItemsRef.current;
-        const nextWord = selectXueqiuTopic(latestItems, selectionRef.current);
-        if (nextWord && nextWord === previousWord) {
-          await refreshTopicRef.current();
+        try {
+          const previousWord = selectedRef.current;
+          await refreshRank();
+          const latestItems = hotHook.getSnapshot?.().items || rankItemsRef.current;
+          const nextWord = selectXueqiuTopic(latestItems, selectionRef.current);
+          if (nextWord && nextWord === previousWord) {
+            await refreshTopicRef.current();
+          }
+        } finally {
+          setRefreshingSquare(false);
         }
       });
     };
@@ -177,7 +183,7 @@ export function XueqiuTopicPanel({
       density={reader.state.settings.density}
       translateEnabled={false}
       loadingMore={resource.loadingMore}
-      refreshing={resource.loading}
+      refreshing={refreshingSquare || rank.loading || resource.loading}
       loadMoreDone={!resource.hasMore}
       onOpen={reader.openPost}
       onScrollNearEnd={() => void loadMore()}

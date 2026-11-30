@@ -290,7 +290,7 @@ export function SettingsDialog({
                         backgroundColor: selected ? "var(--muted)" : undefined,
                       }}
                       className={cn(
-                        "flex h-[44px] flex-col items-start justify-center gap-0.5 rounded-[10px] border px-2.5 text-left transition-colors",
+                        "flex h-[44px] items-center justify-between gap-1.5 rounded-[10px] border px-2.5 text-left transition-colors",
                         "focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
                         selected ? "" : "bg-background/50 hover:bg-muted/40",
                       )}
@@ -298,11 +298,19 @@ export function SettingsDialog({
                         if (!selected) onChange({ readingFont: item.value });
                       }}
                     >
-                      <span className="text-[12px] font-semibold leading-[1.15] tracking-[0.01em] text-foreground">
-                        {item.label}
+                      <span className="flex min-w-0 flex-col gap-0.5">
+                        <span className="truncate text-[11.5px] font-semibold leading-[1.15] tracking-[0.01em] text-foreground">
+                          {item.label}
+                        </span>
+                        <span className="truncate text-[9.5px] leading-[1.15] text-muted-foreground">
+                          {item.hint}
+                        </span>
                       </span>
-                      <span className="truncate text-[9.5px] leading-[1.15] text-muted-foreground">
-                        {item.hint}
+                      <span
+                        className="shrink-0 text-[13px] font-semibold leading-none tracking-[-0.02em] text-foreground/75"
+                        aria-hidden="true"
+                      >
+                        Aa
                       </span>
                     </button>
                   );
