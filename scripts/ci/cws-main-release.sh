@@ -112,7 +112,7 @@ fi
 if [[ "$PIPELINE_LIVE" != "1" ]]; then
   echo "cws-main-release: version incremented but CWS_PIPELINE_ENABLED!=true — quality + dry-run release"
   run_quality_gates "cws-main-release-dry"
-  node scripts/cws.mjs release --dry-run
+  node scripts/cws.mjs release --dry-run --mock-status @scripts/fixtures/cws-store-published-1.8.4.mock.json
   exit 0
 fi
 
