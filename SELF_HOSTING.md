@@ -4,7 +4,7 @@
 
 ## 订阅同步与 Google 登录
 
-1. 使用自己的 Supabase 项目。在 `src/lib/owlivo-auth-config.ts` 将 `OWLIVO_SUPABASE_PROJECT_REF` 的合成占位值改为自己的项目 ref。此单项目绑定同时限制 URL、host permission 和旧 anon JWT 的 ref，不能仅替换 URL 或放宽为任意主机。
+1. 使用自己的 Supabase 项目。在 `src/lib/owlivo-auth-config.ts` 将 `OWLIVO_SUPABASE_PROJECT_REF` 改为自己的项目 ref。此单项目绑定同时限制 URL、host permission 和旧 anon JWT 的 ref，不能仅替换 URL 或放宽为任意主机。
 2. 审核并按顺序应用 `supabase/migrations/` 的两个迁移，保留每个用户只能读取/更改自己订阅的 RLS、受限 grant 和 invoker 包装。它们是源码，不包含用户数据。本候选没有连接数据库或执行迁移，生产前需独立验证授权/删除行为。
 3. 在自己的项目部署 `supabase/functions/delete-account/`。服务端通过环境读取 `SUPABASE_URL`、publishable/anon 配置和 `SUPABASE_SERVICE_ROLE_KEY`；服务角色密钥仅供 Edge Function 服务端使用，不进入 WXT_PUBLIC 环境或 Git。
 4. 复制 `.env.example` 为 `.env.local`，填写自己的 HTTPS Supabase URL、publishable key 与 Google OAuth client ID；配置 Supabase 的 Google provider。浏览器客户端不需要 OAuth client secret，provider 服务端秘密只存于服务商。

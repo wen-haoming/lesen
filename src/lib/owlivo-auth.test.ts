@@ -4,6 +4,8 @@ import {
   GOOGLE_LOGIN_SCOPES,
   LOCAL_DATA_LOGIN_HINT,
   LOCAL_DATA_NOTICE,
+  OWLIVO_SUPABASE_PROJECT_REF,
+  OWLIVO_SUPABASE_URL,
   isAllowedSupabaseUrl,
   isAuthConfigured,
   isGoogleLoginConfigured,
@@ -29,28 +31,28 @@ function jwtWith(payload: Record<string, unknown>): string {
 
 describe("owlivo auth config", () => {
   it("accepts only this project's HTTPS Supabase URL", () => {
-    expect(isAllowedSupabaseUrl("https://abcdefghijklmnopqrst.supabase.co")).toBe(true);
-    expect(isAllowedSupabaseUrl("https://abcdefghijklmnopqrst.supabase.co/")).toBe(true);
+    expect(isAllowedSupabaseUrl(OWLIVO_SUPABASE_URL)).toBe(true);
+    expect(isAllowedSupabaseUrl(`${OWLIVO_SUPABASE_URL}/`)).toBe(true);
     expect(isAllowedSupabaseUrl("https://other.supabase.co")).toBe(false);
-    expect(isAllowedSupabaseUrl("http://abcdefghijklmnopqrst.supabase.co")).toBe(false);
-    expect(isAllowedSupabaseUrl("https://abcdefghijklmnopqrst.supabase.co/auth")).toBe(false);
-    expect(isAllowedSupabaseUrl("https://abcdefghijklmnopqrst.supabase.co/?x=1")).toBe(false);
+    expect(isAllowedSupabaseUrl(`http://${OWLIVO_SUPABASE_PROJECT_REF}.supabase.co`)).toBe(false);
+    expect(isAllowedSupabaseUrl(`${OWLIVO_SUPABASE_URL}/auth`)).toBe(false);
+    expect(isAllowedSupabaseUrl(`${OWLIVO_SUPABASE_URL}/?x=1`)).toBe(false);
   });
 
   it("accepts publishable keys and rejects secret or service_role material", () => {
     expect(isPublishableKey("sb_publishable_examplekey_123")).toBe(true);
     expect(isPublishableKey("sb_secret_examplekey_123")).toBe(false);
     expect(
-      isPublishableKey(jwtWith({ iss: "supabase", ref: "abcdefghijklmnopqrst", role: "anon" })),
+      isPublishableKey(jwtWith({ iss: "supabase", ref: OWLIVO_SUPABASE_PROJECT_REF, role: "anon" })),
     ).toBe(true);
     expect(
-      isPublishableKey(jwtWith({ iss: "supabase", ref: "abcdefghijklmnopqrst", role: "service_role" })),
+      isPublishableKey(jwtWith({ iss: "supabase", ref: OWLIVO_SUPABASE_PROJECT_REF, role: "service_role" })),
     ).toBe(false);
     expect(isPublishableKey(jwtWith({ iss: "supabase", ref: "other", role: "anon" }))).toBe(false);
     expect(
       isAuthConfigured(
-        "https://abcdefghijklmnopqrst.supabase.co",
-        jwtWith({ ref: "abcdefghijklmnopqrst", role: "service_role" }),
+        OWLIVO_SUPABASE_URL,
+        jwtWith({ ref: OWLIVO_SUPABASE_PROJECT_REF, role: "service_role" }),
       ),
     ).toBe(false);
   });
@@ -60,14 +62,14 @@ describe("owlivo auth config", () => {
     expect(isGoogleOAuthClientId("not-a-client")).toBe(false);
     expect(
       isGoogleLoginConfigured(
-        "https://abcdefghijklmnopqrst.supabase.co",
+        OWLIVO_SUPABASE_URL,
         "sb_publishable_examplekey_123",
         "",
       ),
     ).toBe(false);
     expect(
-      supabaseHostPermissions("https://abcdefghijklmnopqrst.supabase.co"),
-    ).toEqual(["https://abcdefghijklmnopqrst.supabase.co/*"]);
+      supabaseHostPermissions(OWLIVO_SUPABASE_URL),
+    ).toEqual([`${OWLIVO_SUPABASE_URL}/*`]);
     expect(supabaseHostPermissions("https://evil.example")).toEqual([]);
   });
 

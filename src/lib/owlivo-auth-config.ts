@@ -1,8 +1,8 @@
 import { PRODUCT_DISPLAY_NAME } from "./product-brand";
 /** Owlivo hosted Auth 的公开配置校验。不读取、不接受 service_role。 */
 
-// Synthetic placeholder. Set this to YOUR project ref before enabling optional self-hosted login.
-export const OWLIVO_SUPABASE_PROJECT_REF = "abcdefghijklmnopqrst";
+// Official Lesen Supabase project. Self-hosted builds can replace this project ref.
+export const OWLIVO_SUPABASE_PROJECT_REF = "kvibydcczryehndscqou";
 export const OWLIVO_SUPABASE_URL = `https://${OWLIVO_SUPABASE_PROJECT_REF}.supabase.co`;
 
 export const GOOGLE_LOGIN_SCOPES = ["openid", "email", "profile"] as const;
