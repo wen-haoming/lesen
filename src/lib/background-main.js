@@ -16,6 +16,18 @@ import { normalizeWeiboHotItems } from "@/lib/weibo-hot";
 import { createWeiboTopicFetcher } from "@/lib/weibo-topic";
 import { createXueqiuHotService } from "@/lib/xueqiu-hot";
 import { createXTopicService, extractXDom, waitXDom, xTopicUrl } from "@/lib/x-topic";
+import {
+  normalizeXFollowingPosts,
+  parseWeiboFriendsTimeline,
+  parseXueqiuHomeTimeline,
+  parseXueqiuUserTimeline,
+  validFollowingAuthorTimelineParams,
+  weiboFriendsTimelineUrl,
+  weiboMobileFriendsUrl,
+  xueqiuHomeTimelineUrl,
+  xueqiuUserTimelineUrl,
+} from "@/lib/following-feed";
+import { createFollowingFeedService } from "@/lib/following-feed-service";
 import { sanitizeFeedPost } from "@/lib/sanitize";
 import { postsFromFxTwitter } from "@/lib/fxtwitter-posts";
 import { SQUARE_SOURCES } from "@/lib/square-config";
@@ -81,7 +93,7 @@ function installWeiboImageRefererRule() {
   if (!dnr || typeof dnr.updateDynamicRules !== "function") return;
   dnr
     .updateDynamicRules({
-      removeRuleIds: [WEIBO_IMAGE_RULE_ID, 91002, 91003, 91004, 91005, 91006],
+      removeRuleIds: [WEIBO_IMAGE_RULE_ID, 91002, 91003, 91004, 91005, 91006, 91007],
       addRules: [
         {
           id: WEIBO_IMAGE_RULE_ID,
@@ -142,6 +154,22 @@ function installWeiboImageRefererRule() {
             initiatorDomains: [chrome.runtime.id],
             requestDomains: ["weibocdn.com", "video.weibo.com"],
             resourceTypes: ["image", "media", "xmlhttprequest"],
+          },
+        },
+        {
+          id: 91007,
+          priority: 1,
+          action: {
+            type: "modifyHeaders",
+            requestHeaders: [
+              { header: "Origin", operation: "set", value: "https://www.xueqiu.com" },
+              { header: "Referer", operation: "set", value: "https://www.xueqiu.com/" },
+            ],
+          },
+          condition: {
+            initiatorDomains: [chrome.runtime.id],
+            requestDomains: ["xueqiu.com"],
+            resourceTypes: ["xmlhttprequest", "other"],
           },
         },
       ],
@@ -217,7 +245,13 @@ function registerOnInstalledListener() {
       guardedRequestLastAt.clear();
       platformRiskRegistrations.clear();
       platformRecentResponses.clear();
-      await chrome.storage.local.remove(["platformRequestState", "timelineError"]);
+      await chrome.storage.local.remove([
+        "platformRequestState",
+        "timelineError",
+        "followingFeedCache:xueqiu:first",
+        "followingFeedCache:weibo:first",
+        "followingFeedCache:x:first",
+      ]);
     }
     void ensureSidePanel();
   });
@@ -2933,8 +2967,15 @@ function registerCookieSessionListener() {
       WEIBO_SESSION_COOKIE_NAMES.indexOf(cookie.name) !== -1 &&
       /(^|\.)weibo\.(com|cn)$/i.test(domain);
     if (!isXueqiu && !isX && !isWeibo) return;
-    if (isX) xFollowingCache = { at: 0, users: [] };
-    if (isWeibo) weiboFollowingCache = { at: 0, users: [] };
+    if (isXueqiu) followingFeedService?.clearPlatformCache("xueqiu");
+    if (isX) {
+      xFollowingCache = { at: 0, users: [] };
+      followingFeedService?.clearPlatformCache("x");
+    }
+    if (isWeibo) {
+      weiboFollowingCache = { at: 0, users: [] };
+      followingFeedService?.clearPlatformCache("weibo");
+    }
     if (sessionTimer) clearTimeout(sessionTimer);
     sessionTimer = setTimeout(async () => {
       sessionTimer = null;
@@ -3346,6 +3387,7 @@ async function fetchXueqiuJson(url, opts) {
     throw new Error("XUEQIU_URL_NOT_ALLOWED");
   }
   const sessionFallback = !!(opts && opts.sessionFallback);
+  const includeCredentials = !!(opts && opts.includeCredentials);
   const canonical = canonicalRequestUrl(parsed.href);
   const guarded = await runGuardedPlatformRequest(
     "xueqiu",
@@ -3355,13 +3397,13 @@ async function fetchXueqiuJson(url, opts) {
     const timer = controller ? setTimeout(() => controller.abort(), 12000) : null;
     try {
       const response = await fetch(parsed.href, {
-        credentials: "omit",
+        credentials: includeCredentials ? "include" : "omit",
         signal: controller ? controller.signal : undefined,
         cache: "no-store",
         headers: {
           Accept: "application/json, text/plain, */*",
           "X-Requested-With": "XMLHttpRequest",
-          Referer: "https://xueqiu.com/today",
+          Referer: "https://www.xueqiu.com/",
         },
       });
       const text = await response.text();
@@ -3391,6 +3433,9 @@ async function fetchXueqiuJson(url, opts) {
             });
           }
         }
+        if (includeCredentials) {
+          return await fetchXueqiuJsonWithPageSession(parsed.href);
+        }
         let sessionResponse;
         try {
           sessionResponse = await fetch(parsed.href, {
@@ -3400,7 +3445,7 @@ async function fetchXueqiuJson(url, opts) {
             headers: {
               Accept: "application/json, text/plain, */*",
               "X-Requested-With": "XMLHttpRequest",
-              Referer: "https://xueqiu.com/today",
+              Referer: "https://www.xueqiu.com/",
             },
           });
         } catch {
@@ -5063,13 +5108,17 @@ function fetchWeiboHot(force) {
 // X 趋势与话题只读取正常浏览器会话的 DOM；不会导航、关闭用户标签页。
 let xTopicService = null;
 async function readOwnedXTab(url, mode, seen = [], opts) {
+  const isFollowing = mode === "following";
   const guarded = await runGuardedPlatformRequest(
-    "x",
+    isFollowing ? "x-account" : "x",
     url,
     async () => {
       let ownedTabId;
       let ownedWindowId;
-      const deadline = Date.now() + 20000;
+      const targetCount = isFollowing
+        ? Math.max(8, Math.min(30, Number(opts?.targetCount) || 14))
+        : 6;
+      const deadline = Date.now() + (isFollowing ? 32000 : 20000);
       try {
         // X 的热搜/话题读取需要真实 DOM，但临时页不能出现在用户当前窗口的标签栏。
         // 放进未聚焦的最小化 popup 窗口，完成后整窗销毁。
@@ -5123,7 +5172,7 @@ async function readOwnedXTab(url, mode, seen = [], opts) {
           await chrome.scripting.executeScript({
             target: { tabId: ownedTabId },
             func: waitXDom,
-            args: [mode, previous, Math.min(scroll ? 3000 : 12000, remaining), scroll],
+            args: [mode, previous, Math.min(scroll ? 3500 : 12000, remaining), scroll],
           });
           const results = await chrome.scripting.executeScript({
             target: { tabId: ownedTabId },
@@ -5133,13 +5182,60 @@ async function readOwnedXTab(url, mode, seen = [], opts) {
           const result = results?.[0]?.result;
           if (!result) throw new Error("X 页面未返回可读取的数据");
           if (result.limited)
-            throw Object.assign(new Error(result.error), { platformRisk: { retryAfterMs: 60000 } });
+            throw Object.assign(new Error(result.error), { platformRisk: { retryAfterMs: 5 * 60 * 1000 } });
           if (result.error)
             throw Object.assign(new Error(result.error), { needsLogin: result.needsLogin === true });
           return result;
         };
         let result = await snapshot([], false);
         if (mode === "hot") return result;
+        if (isFollowing) {
+          // X 首页是虚拟列表，滚动会卸载顶部 DOM；逐次滚动累计新帖直到达到目标条数。
+          const seenSet = new Set(seen);
+          const gathered = new Map();
+          const visited = new Set(seen);
+          const absorb = (list) => {
+            let added = 0;
+            for (const post of Array.isArray(list) ? list : []) {
+              if (!post?.id) continue;
+              visited.add(post.id);
+              if (seenSet.has(post.id) || gathered.has(post.id)) continue;
+              gathered.set(post.id, post);
+              added += 1;
+            }
+            return added;
+          };
+          absorb(result.posts);
+          // 控制单次最多滚动 4 屏并加入温和随机停顿，避免高频瞬时滚动触发 X 账号风控。
+          const maxScrolls = Math.min(4, Math.ceil(seen.length / 6) + 2);
+          let idleScrolls = 0;
+          for (
+            let attempt = 0;
+            gathered.size < targetCount &&
+            !result.empty &&
+            attempt < maxScrolls &&
+            Date.now() < deadline - 1200;
+            attempt++
+          ) {
+            await sleep(650 + Math.floor(Math.random() * 500));
+            const beforeVisited = visited.size;
+            result = await snapshot([...visited], true);
+            const added = absorb(result.posts);
+            if (added === 0 && visited.size === beforeVisited) {
+              idleScrolls += 1;
+              if (idleScrolls >= 2) break;
+            } else {
+              idleScrolls = 0;
+            }
+          }
+          const posts = Array.from(gathered.values());
+          if (!posts.length) {
+            if (!result.empty && !result.posts.length)
+              throw new Error("X 关注流尚未返回有效帖子，请稍后重试");
+            return { posts: [], more: [], hasMoreHint: false };
+          }
+          return { posts, more: [], hasMoreHint: !result.empty && idleScrolls < 2 };
+        }
         let posts = result.posts.filter((post) => !seen.includes(post.id));
         const collected = new Set([...seen, ...result.posts.map((post) => post.id)]);
         // 最多重放三次滚动找到下一批真实新帖子；不把旧 DOM 或空页当作更多。
@@ -5565,6 +5661,481 @@ function fetchSquareFeed(feedKeyValue, force = false) {
   return request;
 }
 
+let followingFeedService = null;
+const xFollowingFeedCursors = new Map();
+const X_FOLLOWING_CURSOR_KEY = "xFollowingFeedCursorsV1";
+const X_FOLLOWING_CURSOR_TTL_MS = 20 * 60 * 1000;
+// 限制单次会话深度翻页，避免反复重开 x.com/home 从头滚动触发风控。
+const X_FOLLOWING_MAX_PAGES = 3;
+
+async function loadXFollowingCursor(cursor, now) {
+  if (!cursor) return undefined;
+  const cached = xFollowingFeedCursors.get(cursor);
+  if (cached && cached.expires >= now) return cached;
+  try {
+    const area = chrome.storage?.session || chrome.storage?.local;
+    if (!area) return undefined;
+    const stored = (await area.get([X_FOLLOWING_CURSOR_KEY]))[X_FOLLOWING_CURSOR_KEY];
+    if (stored && typeof stored === "object") {
+      for (const [key, item] of Object.entries(stored)) {
+        if (item && Number(item.expires) >= now && Array.isArray(item.seen)) {
+          xFollowingFeedCursors.set(key, item);
+        }
+      }
+    }
+  } catch {
+    /* ignore storage read errors */
+  }
+  const hit = xFollowingFeedCursors.get(cursor);
+  return hit && hit.expires >= now ? hit : undefined;
+}
+
+async function saveXFollowingCursors(now) {
+  const plain = {};
+  for (const [key, item] of xFollowingFeedCursors) {
+    if (item.expires >= now) plain[key] = item;
+    else xFollowingFeedCursors.delete(key);
+  }
+  try {
+    const area = chrome.storage?.session || chrome.storage?.local;
+    if (area) await area.set({ [X_FOLLOWING_CURSOR_KEY]: plain });
+  } catch {
+    /* ignore storage write errors */
+  }
+}
+
+const FOLLOWING_AUTHOR_CACHE_MS = 2 * 60 * 1000;
+const followingAuthorCache = new Map();
+const followingAuthorInFlight = new Map();
+
+async function fetchFollowingAuthorTimeline(input) {
+  if (!validFollowingAuthorTimelineParams(input)) {
+    return {
+      ok: false,
+      platform: "xueqiu",
+      authorId: "",
+      posts: [],
+      updatedAt: 0,
+      page: 1,
+      hasMore: false,
+      error: "无效的作者时间线请求参数",
+    };
+  }
+  const platform = input.platform;
+  const authorId = platform === "x" ? input.authorId.trim().toLowerCase() : input.authorId.trim();
+  const page = Math.max(1, Number(input.page) || 1);
+  const cursor = String(input.cursor || "").trim();
+  const force = input.force === true;
+  const isFirstPage = page === 1 && !cursor;
+  const authorKey = `${platform}:${authorId}`;
+  const flightKey = `${authorKey}:${page}:${cursor}`;
+
+  if (followingAuthorInFlight.has(flightKey)) {
+    return followingAuthorInFlight.get(flightKey);
+  }
+
+  const run = (async () => {
+    const now = Date.now();
+    const activePause = guardedRequestBackoff.get(platform);
+    if (activePause && activePause.until > now) {
+      return {
+        ok: false,
+        platform,
+        authorId,
+        posts: [],
+        updatedAt: 0,
+        page,
+        hasMore: true,
+        platformPause: true,
+        retryAfterMs: activePause.until - now,
+        error: "平台暂时限制了请求，请稍后再试",
+      };
+    }
+    if (isFirstPage && !force) {
+      const cached = followingAuthorCache.get(authorKey);
+      if (cached && now - cached.updatedAt < FOLLOWING_AUTHOR_CACHE_MS) {
+        return {
+          ok: true,
+          platform,
+          authorId,
+          posts: cached.posts,
+          updatedAt: cached.updatedAt,
+          page: 1,
+          nextCursor: cached.nextCursor,
+          hasMore: cached.hasMore,
+          cached: true,
+        };
+      }
+    }
+    try {
+      if (platform === "xueqiu") {
+        const url = xueqiuUserTimelineUrl(authorId, page, 10);
+        const openTab = await findXueqiuTab().catch(() => null);
+        const hasLiveTab = Boolean(openTab && openTab.id && !openTab.discarded);
+        let data = null;
+        if (hasLiveTab) {
+          try {
+            data = await fetchXueqiuJsonWithPageSession(url);
+          } catch (tabError) {
+            const tabMsg = String(tabError?.message || tabError);
+            if (/HTTP (?:403|429)|RATE_LIMIT|过于频繁|验证码|安全验证/i.test(tabMsg)) {
+              await registerPlatformRisk("xueqiu", 0);
+              return {
+                ok: false,
+                platform,
+                authorId,
+                posts: [],
+                updatedAt: 0,
+                page,
+                hasMore: true,
+                platformPause: true,
+                retryAfterMs: Math.max(
+                  0,
+                  (guardedRequestBackoff.get("xueqiu")?.until || 0) - Date.now(),
+                ),
+                error: "平台暂时限制了请求，请稍后再试",
+              };
+            }
+          }
+        }
+        if (!data) {
+          data = await fetchXueqiuJson(url, {
+            includeCredentials: true,
+            sessionFallback: true,
+            force,
+          });
+        }
+        const risk = riskDetails(200, JSON.stringify(data), { get: () => "" });
+        if (risk) {
+          await registerPlatformRisk("xueqiu", risk.retryAfterMs);
+          return {
+            ok: false,
+            platform,
+            authorId,
+            posts: [],
+            updatedAt: 0,
+            page,
+            hasMore: true,
+            platformPause: true,
+            retryAfterMs: Math.max(
+              0,
+              (guardedRequestBackoff.get("xueqiu")?.until || 0) - Date.now(),
+            ),
+            error: "平台暂时限制了请求，请稍后再试",
+          };
+        }
+        const parsed = parseXueqiuUserTimeline(data, authorId, page);
+        const updatedAt = Date.now();
+        if (isFirstPage) {
+          followingAuthorCache.set(authorKey, {
+            posts: parsed.posts,
+            updatedAt,
+            nextCursor: "",
+            hasMore: parsed.hasMore,
+          });
+          if (followingAuthorCache.size > 40) {
+            followingAuthorCache.delete(followingAuthorCache.keys().next().value);
+          }
+        }
+        return {
+          ok: true,
+          platform,
+          authorId,
+          posts: parsed.posts,
+          updatedAt,
+          page,
+          nextCursor: "",
+          hasMore: parsed.hasMore,
+        };
+      }
+      if (platform === "weibo") {
+        const result = await fetchWeiboTimeline(authorId, page, cursor);
+        if (!result?.ok) {
+          return {
+            ok: false,
+            platform,
+            authorId,
+            posts: [],
+            updatedAt: 0,
+            page,
+            hasMore: !result?.limited,
+            limited: result?.limited === true,
+            platformPause: result?.platformPause === true,
+            retryAfterMs: Number(result?.retryAfterMs) || 0,
+            error: String(result?.error || "微博作者动态暂不可用，请稍后重试"),
+          };
+        }
+        const posts = (Array.isArray(result.posts) ? result.posts : [])
+          .map((item) => {
+            const sanitized = sanitizeFeedPost(item, authorKey);
+            return sanitized
+              ? {
+                  ...sanitized,
+                  platform: "weibo",
+                  feedKey: authorKey,
+                  feedName: sanitized.authorName || authorId,
+                  feedPlatform: "weibo",
+                }
+              : null;
+          })
+          .filter(Boolean);
+        const nextCursor = String(result.sinceId || "");
+        const hasMore = Boolean(result.hasMore);
+        const updatedAt = Date.now();
+        if (isFirstPage) {
+          followingAuthorCache.set(authorKey, { posts, updatedAt, nextCursor, hasMore });
+        }
+        return {
+          ok: true,
+          platform,
+          authorId,
+          posts,
+          updatedAt,
+          page,
+          nextCursor,
+          hasMore,
+        };
+      }
+      const result = await fetchXTimeline(authorId, cursor);
+      if (!result?.ok) {
+        return {
+          ok: false,
+          platform,
+          authorId,
+          posts: [],
+          updatedAt: 0,
+          page,
+          hasMore: true,
+          platformPause: result?.platformPause === true,
+          retryAfterMs: Number(result?.retryAfterMs) || 0,
+          error: String(result?.error || "X 作者动态暂不可用，请稍后重试"),
+        };
+      }
+      const posts = (Array.isArray(result.posts) ? result.posts : [])
+        .map((item) => {
+          const sanitized = sanitizeFeedPost(item, authorKey);
+          return sanitized
+            ? {
+                ...sanitized,
+                platform: "x",
+                handle: authorId,
+                feedKey: authorKey,
+                feedName: sanitized.authorName || "@" + authorId,
+                feedPlatform: "x",
+              }
+            : null;
+        })
+        .filter(Boolean);
+      const nextCursor = String(result.cursor || "");
+      const hasMore = Boolean(result.hasMore && nextCursor);
+      const updatedAt = Date.now();
+      if (isFirstPage) {
+        followingAuthorCache.set(authorKey, { posts, updatedAt, nextCursor, hasMore });
+      }
+      return {
+        ok: true,
+        platform,
+        authorId,
+        posts,
+        updatedAt,
+        page,
+        nextCursor,
+        hasMore,
+      };
+    } catch (error) {
+      return {
+        ok: false,
+        platform,
+        authorId,
+        posts: [],
+        updatedAt: 0,
+        page,
+        hasMore: true,
+        needsLogin: error?.needsLogin === true,
+        platformPause: error?.platformPause === true,
+        retryAfterMs: Number(error?.retryAfterMs) || 0,
+        error: String(error?.message || "作者动态暂不可用，请稍后重试").slice(0, 120),
+      };
+    }
+  })().finally(() => {
+    followingAuthorInFlight.delete(flightKey);
+  });
+
+  followingAuthorInFlight.set(flightKey, run);
+  return run;
+}
+
+function getFollowingFeedService() {
+  if (followingFeedService) return followingFeedService;
+  followingFeedService = createFollowingFeedService({
+    fetchXueqiu: async (cursor, force, count) => {
+      const session = await readSession();
+      if (session.status !== "logged-in") {
+        throw Object.assign(new Error("请先登录雪球后查看关注动态"), { needsLogin: true });
+      }
+      const activePause = guardedRequestBackoff.get("xueqiu");
+      if (activePause && activePause.until > Date.now()) {
+        throw Object.assign(new Error("平台暂时限制了请求，请稍后再试"), {
+          platformPause: true,
+          retryAfterMs: activePause.until - Date.now(),
+        });
+      }
+      const openTab = await findXueqiuTab().catch(() => null);
+      const hasLiveTab = Boolean(openTab && openTab.id && !openTab.discarded);
+      const requestHome = async (targetUrl) => {
+        if (hasLiveTab) {
+          try {
+            return await fetchXueqiuJsonWithPageSession(targetUrl);
+          } catch (tabError) {
+            const tabMsg = String(tabError?.message || tabError);
+            if (/HTTP (?:403|429)|RATE_LIMIT|过于频繁|验证码|安全验证/i.test(tabMsg)) {
+              await registerPlatformRisk("xueqiu", 0);
+              throw Object.assign(new Error("平台暂时限制了请求，请稍后再试"), {
+                platformPause: true,
+                retryAfterMs: Math.max(
+                  0,
+                  (guardedRequestBackoff.get("xueqiu")?.until || 0) - Date.now(),
+                ),
+              });
+            }
+          }
+        }
+        return await fetchXueqiuJson(targetUrl, {
+          includeCredentials: true,
+          sessionFallback: true,
+          force: force === true,
+        });
+      };
+      const url = xueqiuHomeTimelineUrl(cursor, count);
+      let data = null;
+      try {
+        data = await requestHome(url);
+      } catch (error) {
+        if (/请先登录雪球|400016|XUEQIU_SESSION_REQUIRED/i.test(String(error?.message || error))) {
+          error.needsLogin = true;
+        }
+        throw error;
+      }
+      const risk = riskDetails(200, JSON.stringify(data), { get: () => "" });
+      if (risk) {
+        await registerPlatformRisk("xueqiu", risk.retryAfterMs);
+        throw Object.assign(new Error("平台暂时限制了请求，请稍后再试"), {
+          platformPause: true,
+          retryAfterMs: Math.max(0, (guardedRequestBackoff.get("xueqiu")?.until || 0) - Date.now()),
+        });
+      }
+      return parseXueqiuHomeTimeline(data, cursor);
+    },
+    fetchWeibo: async (cursor, force, count) => {
+      const session = await readWeiboSession();
+      if (session.status !== "logged-in") {
+        throw Object.assign(new Error("请先登录微博后查看关注动态"), { needsLogin: true });
+      }
+      const activePause = guardedRequestBackoff.get("weibo");
+      if (activePause && activePause.until > Date.now()) {
+        throw Object.assign(new Error("平台暂时限制了请求，请稍后再试"), {
+          platformPause: true,
+          retryAfterMs: activePause.until - Date.now(),
+        });
+      }
+      const url = weiboFriendsTimelineUrl(cursor, count);
+      let data = null;
+      const openTab = await findWeiboTab().catch(() => null);
+      if (openTab && openTab.id) {
+        // 已有登录态微博标签页时直接同源请求；若返回 ok=-100 说明会话确实失效，立刻止损不再连环重试。
+        data = await fetchWeiboJsonViaTab(url, WEIBO_HOME);
+      } else {
+        let allowMobileFallback = false;
+        try {
+          data = await fetchWeiboJson(url, WEIBO_HOME, { force: force === true });
+          if (data && Number(data.ok) === -100) allowMobileFallback = true;
+        } catch (webError) {
+          if (webError && webError.platformPause) throw webError;
+          const webMsg = String(webError?.message || webError);
+          if (/HTTP (?:403|429|432)|RATE_LIMIT|过于频繁/i.test(webMsg)) throw webError;
+          if (/NON_JSON/i.test(webMsg)) allowMobileFallback = true;
+          else throw webError;
+        }
+        if (allowMobileFallback) {
+          // 仅允许单次移动站回退，绝不后台偷弹隐藏微博窗口，降低风控风险。
+          try {
+            data = await fetchWeiboMobileJson(weiboMobileFriendsUrl(cursor), { includeCredentials: true });
+          } catch (mobileError) {
+            if (mobileError && mobileError.platformPause) throw mobileError;
+            data = null;
+          }
+        }
+      }
+      if (!data) {
+        throw new Error("微博关注动态暂不可用，请打开微博页面刷新或稍后重试");
+      }
+      const risk = riskDetails(200, JSON.stringify(data), { get: () => "" });
+      if (risk) {
+        await registerPlatformRisk("weibo", risk.retryAfterMs);
+        throw Object.assign(new Error("平台暂时限制了请求，请稍后再试"), {
+          platformPause: true,
+          retryAfterMs: Math.max(0, (guardedRequestBackoff.get("weibo")?.until || 0) - Date.now()),
+        });
+      }
+      return parseWeiboFriendsTimeline(data, (raw) => minimalWeiboPost(raw), cursor);
+    },
+    fetchX: async (cursor, force, count) => {
+      const session = await readXSession();
+      if (session.status !== "logged-in") {
+        throw Object.assign(new Error("请先登录 X 后查看关注动态"), { needsLogin: true });
+      }
+      const activePause = guardedRequestBackoff.get("x-account");
+      if (activePause && activePause.until > Date.now()) {
+        throw Object.assign(new Error("平台暂时限制了请求，请稍后再试"), {
+          platformPause: true,
+          retryAfterMs: activePause.until - Date.now(),
+        });
+      }
+      const now = Date.now();
+      for (const [key, item] of xFollowingFeedCursors) {
+        if (item.expires < now) xFollowingFeedCursors.delete(key);
+      }
+      const state = cursor ? await loadXFollowingCursor(cursor, now) : undefined;
+      if (cursor && (!state || state.page > X_FOLLOWING_MAX_PAGES)) {
+        return { posts: [], nextCursor: "", hasMore: false };
+      }
+      const seen = state ? state.seen : [];
+      const page = state ? state.page : 1;
+      const result = await readOwnedXTab("https://x.com/home", "following", seen, {
+        force: force === true,
+        targetCount: count,
+      });
+      const withAvatars = await fillXAuthorAvatars(result.posts);
+      const posts = normalizeXFollowingPosts(withAvatars).filter((post) => !seen.includes(post.id));
+      const nextSeen = [...seen, ...posts.map((post) => post.id)].slice(-400);
+      const more = normalizeXFollowingPosts(result.more).filter((post) => !nextSeen.includes(post.id));
+      const hasMore =
+        posts.length > 0 &&
+        (result.hasMoreHint === true || more.length > 0) &&
+        page < X_FOLLOWING_MAX_PAGES;
+      let nextCursor = "";
+      if (hasMore) {
+        nextCursor = crypto.randomUUID();
+        if (xFollowingFeedCursors.size >= 30) {
+          xFollowingFeedCursors.delete(xFollowingFeedCursors.keys().next().value);
+        }
+        xFollowingFeedCursors.set(nextCursor, {
+          page: page + 1,
+          seen: nextSeen,
+          expires: now + X_FOLLOWING_CURSOR_TTL_MS,
+        });
+        await saveXFollowingCursors(now);
+      }
+      return { posts, nextCursor, hasMore };
+    },
+    readCache: async (key) => (await chrome.storage.local.get([key]))[key],
+    writeCache: async (key, value) => {
+      await chrome.storage.local.set({ [key]: value });
+    },
+  });
+  return followingFeedService;
+}
+
 function isTrustedExtensionPageSender(sender) {
   if (!sender || sender.id !== chrome.runtime.id) return false;
   if (sender.tab) {
@@ -5795,6 +6366,99 @@ function registerRuntimeMessageListener() {
             durationMs: Date.now() - started,
           });
           sendResponse({ ok: false, items: [], updatedAt: 0, error: "微博热搜暂不可用" });
+        });
+      return true;
+    }
+
+    if (message.type === "POPUP_FOLLOWING_FEED") {
+      if (message.force != null && typeof message.force !== "boolean") {
+        sendResponse({ ok: false, platform: "xueqiu", posts: [], updatedAt: 0, hasMore: false, error: "无效的刷新参数" });
+        return false;
+      }
+      const started = Date.now();
+      const platform = String(message.platform || "");
+      getFollowingFeedService()
+        .fetchFeed(message)
+        .then((result) => {
+          if (!result?.ok)
+            reportBackgroundRequestFailure(
+              platform,
+              "following_feed",
+              new Error(result?.error || "关注动态请求失败"),
+              {
+                stage: "response",
+                retryAfterMs: result?.retryAfterMs,
+                stale: result?.stale === true,
+                cacheHit: result?.cached === true,
+                durationMs: Date.now() - started,
+              },
+            );
+          sendResponse(result);
+        })
+        .catch((error) => {
+          reportBackgroundRequestFailure(platform, "following_feed", error, {
+            stage: "response",
+            durationMs: Date.now() - started,
+          });
+          sendResponse({
+            ok: false,
+            platform: ["xueqiu", "x", "weibo"].includes(platform) ? platform : "xueqiu",
+            posts: [],
+            updatedAt: 0,
+            hasMore: false,
+            error: "关注动态暂不可用，请稍后重试",
+          });
+        });
+      return true;
+    }
+
+    if (message.type === "POPUP_FOLLOWING_AUTHOR_TIMELINE") {
+      if (message.force != null && typeof message.force !== "boolean") {
+        sendResponse({
+          ok: false,
+          platform: "xueqiu",
+          authorId: "",
+          posts: [],
+          updatedAt: 0,
+          page: 1,
+          hasMore: false,
+          error: "无效的刷新参数",
+        });
+        return false;
+      }
+      const started = Date.now();
+      const platform = String(message.platform || "");
+      fetchFollowingAuthorTimeline(message)
+        .then((result) => {
+          if (!result?.ok)
+            reportBackgroundRequestFailure(
+              platform,
+              "following_author_timeline",
+              new Error(result?.error || "作者动态请求失败"),
+              {
+                stage: "response",
+                retryAfterMs: result?.retryAfterMs,
+                cacheHit: result?.cached === true,
+                durationMs: Date.now() - started,
+              },
+            );
+          sendResponse(result);
+        })
+        .catch((error) => {
+          reportBackgroundRequestFailure(platform, "following_author_timeline", error, {
+            stage: "response",
+            durationMs: Date.now() - started,
+          });
+          sendResponse({
+            ok: false,
+            platform: ["xueqiu", "x", "weibo"].includes(platform) ? platform : "xueqiu",
+            authorId: String(message.authorId || ""),
+            posts: [],
+            updatedAt: 0,
+            page: 1,
+            hasMore: false,
+            error: "作者动态暂不可用，请稍后重试",
+          });
         });
       return true;
     }

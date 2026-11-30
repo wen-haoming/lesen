@@ -31,6 +31,8 @@ import {
 } from "@/lib/product-contact";
 import changelogMarkdown from "../../../CHANGELOG.md?raw";
 import { parseChangelog } from "@/lib/changelog";
+import { getRuntimeVersion, type JustUpdatedNotice } from "@/lib/extension-update";
+import type { UpdateCheckFeedback } from "@/hooks/useExtensionUpdate";
 import { PRODUCT_DISPLAY_NAME } from "@/lib/product-brand";
 
 const recentReleases = parseChangelog(changelogMarkdown).releases.slice(0, 3);
@@ -51,6 +53,17 @@ const SETTINGS_SECTIONS = [
 
 export type SettingsSection = (typeof SETTINGS_SECTIONS)[number]["id"];
 
+export type SettingsExtensionUpdateProps = {
+  version: string;
+  pendingVersion: string | null;
+  justUpdated: JustUpdatedNotice | null;
+  checking: boolean;
+  checkFeedback: UpdateCheckFeedback;
+  onCheckForUpdate: () => Promise<unknown>;
+  onApplyUpdate: () => void;
+  onAcknowledgeUpdated: () => Promise<void>;
+};
+
 export function SettingsDialog({
   open,
   onOpenChange,
@@ -60,6 +73,7 @@ export function SettingsDialog({
   onImportSubscriptions,
   onCopyShareText,
   onOpenHome,
+  extensionUpdate,
   initialSection = "appearance",
 }: {
   open: boolean;
@@ -81,6 +95,7 @@ export function SettingsDialog({
   ) => Promise<{ ok: boolean; added: number; total: number; error?: string }>;
   onCopyShareText?: () => Promise<{ ok: boolean; count: number; error?: string }>;
   onOpenHome?: () => void;
+  extensionUpdate?: SettingsExtensionUpdateProps;
   initialSection?: SettingsSection;
 }) {
   const appearance = mergeAppearance(settings);
@@ -110,6 +125,14 @@ export function SettingsDialog({
     setSection(initialSection);
     jumpedToMerge.current = false;
   }, [initialSection, open]);
+
+  const runtimeVersion = extensionUpdate?.version || getRuntimeVersion();
+  const hasAboutNotice = Boolean(extensionUpdate?.pendingVersion || extensionUpdate?.justUpdated);
+
+  useEffect(() => {
+    if (!open || section !== "about" || !extensionUpdate?.justUpdated) return;
+    void extensionUpdate.onAcknowledgeUpdated();
+  }, [extensionUpdate, open, section]);
 
   const activeScheme = resolveColorScheme(appearance.colorScheme, prefersDark);
 
@@ -165,11 +188,19 @@ export function SettingsDialog({
                   aria-selected={selected}
                   aria-controls={`settings-panel-${item.id}`}
                   tabIndex={selected ? 0 : -1}
-                  className={cn(segmentedItemBaseClass, selected && segmentedItemActiveClass)}
+                  className={cn("relative", segmentedItemBaseClass, selected && segmentedItemActiveClass)}
                   onClick={() => selectSection(item.id)}
                   onKeyDown={(event) => onSectionKeyDown(event, index)}
                 >
-                  {item.label}
+                  <span className="inline-flex items-center gap-1">
+                    <span>{item.label}</span>
+                    {item.id === "about" && hasAboutNotice ? (
+                      <span
+                        aria-hidden="true"
+                        className="size-1.5 rounded-full bg-primary"
+                      />
+                    ) : null}
+                  </span>
                 </button>
               );
             })}
@@ -611,33 +642,65 @@ export function SettingsDialog({
             aria-labelledby="settings-tab-about"
             hidden={section !== "about"}
           >
-            <div className="mb-3 flex items-center justify-between gap-3 rounded-[10px] border border-border/70 bg-muted/30 px-3 py-2.5">
-              <div className="min-w-0">
-                <div className="flex items-center gap-2">
-                  <p className="text-[12px] font-semibold text-foreground">{PRODUCT_DISPLAY_NAME}</p>
-                  {recentReleases[0] ? (
+            <div className="mb-3 rounded-[10px] border border-border/70 bg-muted/30 px-3 py-2.5">
+              <div className="flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2">
+                    <p className="text-[12px] font-semibold text-foreground">{PRODUCT_DISPLAY_NAME}</p>
                     <span className="rounded-full bg-primary/10 px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-primary">
-                      v{recentReleases[0].version}
+                      v{runtimeVersion}
                     </span>
-                  ) : null}
+                  </div>
+                  <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[10.5px] text-muted-foreground">
+                    <a
+                      className="hover:text-foreground hover:underline underline-offset-2"
+                      href={OWLIVO_CONTACT_URL}
+                    >
+                      {OWLIVO_CONTACT_LABEL}
+                    </a>
+                    <a
+                      className="hover:text-foreground hover:underline underline-offset-2"
+                      href={OWLIVO_PRIVACY_URL}
+                      target="_blank"
+                      rel="noreferrer"
+                    >
+                      隐私政策
+                    </a>
+                  </div>
                 </div>
-                <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[10.5px] text-muted-foreground">
-                  <a
-                    className="hover:text-foreground hover:underline underline-offset-2"
-                    href={OWLIVO_CONTACT_URL}
-                  >
-                    {OWLIVO_CONTACT_LABEL}
-                  </a>
-                  <a
-                    className="hover:text-foreground hover:underline underline-offset-2"
-                    href={OWLIVO_PRIVACY_URL}
-                    target="_blank"
-                    rel="noreferrer"
-                  >
-                    隐私政策
-                  </a>
-                </div>
+                {extensionUpdate ? (
+                  extensionUpdate.pendingVersion ? (
+                    <Button
+                      type="button"
+                      size="sm"
+                      className="h-7 shrink-0 rounded-[7px] px-2.5 text-[11px]"
+                      onClick={extensionUpdate.onApplyUpdate}
+                    >
+                      重启更新
+                    </Button>
+                  ) : (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="h-7 shrink-0 rounded-[7px] px-2.5 text-[11px]"
+                      disabled={extensionUpdate.checking}
+                      onClick={() => void extensionUpdate.onCheckForUpdate()}
+                    >
+                      {extensionUpdate.checking ? "检查中…" : "检查更新"}
+                    </Button>
+                  )
+                ) : null}
               </div>
+              {extensionUpdate?.pendingVersion ? (
+                <p className="mt-2 text-[10.5px] leading-[1.45] text-primary" role="status">
+                  发现新版本 v{extensionUpdate.pendingVersion}，点击「重启更新」立即生效。
+                </p>
+              ) : extensionUpdate?.checkFeedback.message ? (
+                <p className="mt-2 text-[10.5px] leading-[1.45] text-muted-foreground" role="status">
+                  {extensionUpdate.checkFeedback.message}
+                </p>
+              ) : null}
             </div>
 
             <fieldset className="mb-1 min-w-0 border-0 p-0">

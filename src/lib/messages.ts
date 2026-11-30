@@ -19,6 +19,7 @@ export type SquareFeedResponse = {
   error?: string
   stale?: boolean
 }
+export type { FollowingFeedPlatform, FollowingFeedRequest, FollowingFeedResponse } from './following-feed'
 export type { WeiboHotResponse }
 
 /** 与 background / content / page-bridge 保持一致的消息类型（勿随意改名） */
@@ -41,6 +42,7 @@ export const POPUP_MESSAGES = [
   'POPUP_XUEQIU_HOT',
   'POPUP_XUEQIU_TOPIC',
   'POPUP_SQUARE_FEED',
+  'POPUP_FOLLOWING_FEED',
   'POPUP_OPEN_WINDOW',
   'POPUP_OPEN_SIDEBAR',
   'POPUP_CLOSE_SIDEBAR',

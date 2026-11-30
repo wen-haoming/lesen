@@ -23,13 +23,13 @@ export function xTopicUrl(word: string): string {
 }
 
 // 可直接注入隔离世界；不引用模块闭包，不读取 cookie 或页面私有 API。
-export function extractXDom(mode: 'hot' | 'topic', root: Document = document): XDomSnapshot {
+export function extractXDom(mode: 'hot' | 'topic' | 'following', root: Document = document): XDomSnapshot {
   const text = root.body?.textContent || ''
   const url = root.location?.href || ''
   const items: XHotItem[] = []
   const posts: RawPost[] = []
-  const limited = /rate limit exceeded|too many requests|请求过于频繁|已达到.*限制|超出.*限制/i.test(text)
-  const challenge = /verify you are human|authenticate your account|验证你是人类|验证您的身份/i.test(text) || /\/account\/access/.test(url)
+  const limited = /rate limit exceeded|too many requests|something went wrong\. try reloading|请求过于频繁|已达到.*限制|超出.*限制/i.test(text)
+  const challenge = /verify you are human|authenticate your account|account is locked|unusual activity|验证你是人类|验证您的身份|异常活动|账号已被锁定/i.test(text) || /\/account\/access/.test(url)
   const needsLogin = /\/i\/flow\/login/.test(url) || !!root.querySelector('input[autocomplete="username"],input[name="password"]')
   if (limited || challenge || needsLogin) return { items, posts, limited: limited || challenge, needsLogin,
     error: needsLogin ? '请先登录 X 后重试' : challenge ? 'X 需要手动完成验证' : 'X 暂时限制了请求，请稍后再试' }
@@ -82,15 +82,44 @@ export function extractXDom(mode: 'hot' | 'topic', root: Document = document): X
 }
 
 // 等待真实 DOM 数据，超时或登录/验证页面即结束；滚动只作用于自有标签页。
-export function waitXDom(mode: 'hot' | 'topic', previous: string[], timeoutMs: number, scroll: boolean): Promise<void> {
+export function waitXDom(mode: 'hot' | 'topic' | 'following', previous: string[], timeoutMs: number, scroll: boolean): Promise<void> {
   return new Promise((resolve) => {
     let timer: ReturnType<typeof setTimeout>
+    let switchedFollowing = false
+    let switchSettledAt = 0
     const finish = () => { observer.disconnect(); clearTimeout(timer); resolve() }
+    const ensureFollowingTab = (): boolean => {
+      if (mode !== 'following' || scroll || switchedFollowing) return true
+      const tabs = Array.from(document.querySelectorAll<HTMLElement>('[role="tablist"] [role="tab"]'))
+      if (!tabs.length) return false
+      const followingTab =
+        tabs.find((tab) => /Following|正在关注|關注中|フォロー中/i.test((tab.textContent || '').trim())) ||
+        (tabs.length >= 2 ? tabs[1] : null)
+      if (!followingTab) {
+        switchedFollowing = true
+        return true
+      }
+      if (followingTab.getAttribute('aria-selected') === 'true') {
+        switchedFollowing = true
+        return true
+      }
+      switchedFollowing = true
+      switchSettledAt = Date.now() + 900
+      followingTab.click()
+      return false
+    }
     const check = () => {
       const text = document.body?.textContent || ''
-      if (/\/i\/flow\/login|\/account\/access/.test(location.href) || /rate limit exceeded|too many requests|verify you are human|No results for|没有找到结果|请求过于频繁|验证你是人类/i.test(text) || document.querySelector('input[autocomplete="username"],input[name="password"]')) return finish()
+      if (/\/i\/flow\/login|\/account\/access/.test(location.href) || /rate limit exceeded|too many requests|verify you are human|account is locked|unusual activity|No results for|没有找到结果|请求过于频繁|验证你是人类|异常活动|账号已被锁定/i.test(text) || document.querySelector('input[autocomplete="username"],input[name="password"]')) return finish()
       if (mode === 'hot' && document.querySelector('[data-testid="trend"]')) return finish()
-      if (mode === 'topic' && Array.from(document.querySelectorAll('article[data-testid="tweet"] time')).some((time) => {
+      if (mode === 'following') {
+        if (!ensureFollowingTab()) return
+        if (switchSettledAt && Date.now() < switchSettledAt) {
+          setTimeout(check, Math.max(80, switchSettledAt - Date.now()))
+          return
+        }
+      }
+      if ((mode === 'topic' || mode === 'following') && Array.from(document.querySelectorAll('article[data-testid="tweet"] time')).some((time) => {
         const id = time.closest('a')?.getAttribute('href')?.match(/\/status\/(\d+)/)?.[1]
         return id && !previous.includes(id)
       })) finish()

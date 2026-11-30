@@ -1,9 +1,11 @@
-import { createContext, lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
+import { createContext, lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { toast } from "sonner";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Toaster } from "@/components/ui/sonner";
 import { mergeAppearance, resolveColorScheme } from "@/lib/appearance";
 import { FEED_ALL, feedKey, parseFeedKey } from "@/lib/config";
+import { useExtensionUpdate } from "@/hooks/useExtensionUpdate";
 import { useOwlivoAccount } from "@/hooks/useOwlivoAccount";
 import { useReader } from "@/hooks/useReader";
 import { useSubscriptionBackup } from "@/hooks/useSubscriptionBackup";
@@ -11,6 +13,7 @@ import { cn } from "@/lib/utils";
 import { AddSourceDialog, AddSourcePanel, type PickerPlatform } from "./components/AddSourceDialog";
 import { SettingsDialog, type SettingsSection } from "./components/SettingsDialog";
 import { openHomePage } from "@/lib/home-page";
+import { FollowingFeedBoard } from "./components/FollowingFeedBoard";
 import { ReaderHeader, initialReaderMode, type ReaderMode } from "./components/ReaderHeader";
 import { SquareBoard } from "./components/SquareBoard";
 import { SourceStrip } from "./components/SourceStrip";
@@ -41,9 +44,28 @@ export function ReaderApp({ reader }: { reader: SharedReader }) {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsSection, setSettingsSection] = useState<SettingsSection>("appearance");
   const [scrollToTopToken, setScrollToTopToken] = useState(0);
+  const [feedRefreshing, setFeedRefreshing] = useState(false);
   const [squareRefreshing, setSquareRefreshing] = useState(false);
   const [batchAdding, setBatchAdding] = useState(false);
+  const [updateBannerDismissed, setUpdateBannerDismissed] = useState(false);
   const owlivoAuth = useOwlivoAccount(!reader.state.previewMode);
+  const extensionUpdate = useExtensionUpdate(!reader.state.previewMode);
+  const updateToastShownRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    const notice = extensionUpdate.justUpdated;
+    if (!notice || updateToastShownRef.current === notice.version) return;
+    updateToastShownRef.current = notice.version;
+    toast(`已更新至 v${notice.version}`, {
+      action: {
+        label: "查看更新",
+        onClick: () => {
+          setSettingsSection("about");
+          setSettingsOpen(true);
+        },
+      },
+    });
+  }, [extensionUpdate.justUpdated]);
   const hydrated = reader.shellReady !== false;
   const hasSources = reader.feedList.length > 0;
   const canPickSources = true;
@@ -57,12 +79,20 @@ export function ReaderApp({ reader }: { reader: SharedReader }) {
     void reader.probeSessions(true);
   }, [showHomeAddPanel, reader.probeSessions]);
   useEffect(() => {
-    const onBusy = (event: Event) => {
+    const onSquareBusy = (event: Event) => {
       const detail = (event as CustomEvent<{ busy?: boolean }>).detail;
       setSquareRefreshing(Boolean(detail?.busy));
     };
-    window.addEventListener("owlivo:square-busy", onBusy);
-    return () => window.removeEventListener("owlivo:square-busy", onBusy);
+    const onFeedBusy = (event: Event) => {
+      const detail = (event as CustomEvent<{ busy?: boolean }>).detail;
+      setFeedRefreshing(Boolean(detail?.busy));
+    };
+    window.addEventListener("owlivo:square-busy", onSquareBusy);
+    window.addEventListener("owlivo:feed-busy", onFeedBusy);
+    return () => {
+      window.removeEventListener("owlivo:square-busy", onSquareBusy);
+      window.removeEventListener("owlivo:feed-busy", onFeedBusy);
+    };
   }, []);
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -79,7 +109,8 @@ export function ReaderApp({ reader }: { reader: SharedReader }) {
       }
       if (document.querySelector('[role="dialog"]')) return;
       event.preventDefault();
-      if (readerMode === "subscriptions") void reader.refresh();
+      if (readerMode === "feed") window.dispatchEvent(new Event("owlivo-refresh-following-feed"));
+      else if (readerMode === "subscriptions") void reader.refresh();
       else window.dispatchEvent(new Event("owlivo-refresh-square-hot"));
     };
     window.addEventListener("keydown", onKeyDown);
@@ -183,10 +214,45 @@ export function ReaderApp({ reader }: { reader: SharedReader }) {
       {showDevChrome && DevPreviewChrome ? <Suspense fallback={null}><DevPreviewChrome demoMode={reader.state.demoMode} showTools={isDevPreviewTools()} onChange={reader.applyDemoFixture} /></Suspense> : null}
       <ReaderHeader mode={readerMode} onModeChange={setReaderMode}
         account={owlivoAuth.account}
-        onOpenSettings={() => { setSettingsSection("appearance"); setSettingsOpen(true); }}
-        onOpenAccount={() => { setSettingsSection("account"); setSettingsOpen(true); }} onOpenHome={openHomePage}
-        onRefresh={readerMode === "subscriptions" ? () => void reader.refresh() : () => window.dispatchEvent(new Event("owlivo-refresh-square-hot"))}
-        refreshing={readerMode === "subscriptions" ? reader.state.refreshing : squareRefreshing} shellMode={reader.shellMode} onSwitchSurface={() => void reader.switchSurface()} />
+        version={extensionUpdate.version}
+        hasUpdateNotice={extensionUpdate.hasUpdateNotice}
+        pendingUpdateVersion={extensionUpdate.pendingVersion}
+        onOpenSettings={() => { setSettingsSection(extensionUpdate.hasUpdateNotice ? "about" : "appearance"); setSettingsOpen(true); }}
+        onOpenAccount={() => { setSettingsSection("account"); setSettingsOpen(true); }}
+        onOpenAbout={() => { setSettingsSection("about"); setSettingsOpen(true); }}
+        onOpenHome={openHomePage}
+        onRefresh={readerMode === "feed" ? () => window.dispatchEvent(new Event("owlivo-refresh-following-feed")) : readerMode === "subscriptions" ? () => void reader.refresh() : () => window.dispatchEvent(new Event("owlivo-refresh-square-hot"))}
+        refreshing={readerMode === "feed" ? feedRefreshing : readerMode === "subscriptions" ? reader.state.refreshing : squareRefreshing} shellMode={reader.shellMode} onSwitchSurface={() => void reader.switchSurface()} />
+      {extensionUpdate.pendingVersion && !updateBannerDismissed ? (
+        <div
+          role="status"
+          className="flex shrink-0 items-center justify-between gap-2 border-b border-primary/20 bg-primary/[0.06] px-3.5 py-1.5 text-[11px] text-foreground"
+        >
+          <span className="truncate">
+            新版本 <strong className="font-semibold tabular-nums">v{extensionUpdate.pendingVersion}</strong> 已就绪
+          </span>
+          <div className="flex shrink-0 items-center gap-2">
+            <button
+              type="button"
+              className="rounded-md bg-primary px-2 py-0.5 text-[10.5px] font-medium text-primary-foreground transition-opacity hover:opacity-90"
+              onClick={extensionUpdate.applyUpdate}
+            >
+              立即重启
+            </button>
+            <button
+              type="button"
+              className="text-[10.5px] text-muted-foreground hover:text-foreground"
+              aria-label="暂不更新"
+              onClick={() => setUpdateBannerDismissed(true)}
+            >
+              稍后
+            </button>
+          </div>
+        </div>
+      ) : null}
+      <div className={cn("min-h-0 min-w-0 flex-1 flex-col", readerMode === "feed" ? "flex" : "hidden")} aria-hidden={readerMode !== "feed"}>
+        <FollowingFeedBoard reader={reader} active={readerMode === "feed"} />
+      </div>
       <div className={cn("min-h-0 min-w-0 flex-1 flex-col", readerMode === "subscriptions" ? "flex" : "hidden")} aria-hidden={readerMode !== "subscriptions"}>
         <div className="relative z-10 shrink-0 bg-background">
           <SourceStrip feedList={reader.feedList} activeFeedKey={reader.activeFeedKey} isAllFeed={reader.isAllFeed}
@@ -220,7 +286,18 @@ export function ReaderApp({ reader }: { reader: SharedReader }) {
       </div>
       <div className={cn("min-h-0 min-w-0 flex-1 flex-col", readerMode === "square" ? "flex" : "hidden")} aria-hidden={readerMode !== "square"}><SquareBoard reader={reader} active={readerMode === "square"} /></div>
       <SettingsDialog open={settingsOpen} onOpenChange={setSettingsOpen} settings={reader.state.settings} onChange={reader.updateReaderPrefs}
-        onExportSubscriptions={exportSubscriptions} onImportSubscriptions={importSubscriptions} onCopyShareText={copyShareText} initialSection={settingsSection} onOpenHome={openHomePage} />
+        onExportSubscriptions={exportSubscriptions} onImportSubscriptions={importSubscriptions} onCopyShareText={copyShareText}
+        extensionUpdate={{
+          version: extensionUpdate.version,
+          pendingVersion: extensionUpdate.pendingVersion,
+          justUpdated: extensionUpdate.justUpdated,
+          checking: extensionUpdate.checking,
+          checkFeedback: extensionUpdate.checkFeedback,
+          onCheckForUpdate: extensionUpdate.checkForUpdate,
+          onApplyUpdate: extensionUpdate.applyUpdate,
+          onAcknowledgeUpdated: extensionUpdate.acknowledgeUpdated,
+        }}
+        initialSection={settingsSection} onOpenHome={openHomePage} />
       {hasSources ? <AddSourceDialog open={addOpen} onOpenChange={(open) => { setAddOpen(open); if (open) void reader.probeSessions(true); }}
         {...pickerProps} onSelectSubscribed={(key) => { setAddOpen(false); void reader.selectFeed(key); }} /> : null}
     </div>

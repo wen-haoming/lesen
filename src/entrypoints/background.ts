@@ -1,5 +1,6 @@
 import { installAnalyticsBackgroundHooks } from "@/lib/analytics-background";
 import { installAnalyticsHooks, installBackgroundMain } from "@/lib/background-main";
+import { installExtensionUpdateHooks } from "@/lib/extension-update-background";
 import { installAuthSessionHooks } from "@/lib/owlivo-auth-background";
 import { installSubscriptionSyncHooks } from "@/lib/subscription-sync-background";
 
@@ -11,6 +12,7 @@ import { installSubscriptionSyncHooks } from "@/lib/subscription-sync-background
  */
 export default defineBackground(() => {
   installAnalyticsBackgroundHooks();
+  installExtensionUpdateHooks();
   installBackgroundMain();
   installAnalyticsHooks?.();
   installAuthSessionHooks();

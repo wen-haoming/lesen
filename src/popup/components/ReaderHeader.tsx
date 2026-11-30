@@ -17,10 +17,13 @@ import type { OwlivoAccount } from "@/lib/owlivo-auth";
 import type { ShellMode } from "@/lib/shell-mode";
 import { cn } from "@/lib/utils";
 
-export type ReaderMode = "subscriptions" | "square";
+export type ReaderMode = "feed" | "square" | "subscriptions";
 
 export function initialReaderMode(): ReaderMode {
-  return new URLSearchParams(location.search).get("view") === "square" ? "square" : "subscriptions";
+  const view = new URLSearchParams(location.search).get("view");
+  if (view === "square") return "square";
+  if (view === "subscriptions") return "subscriptions";
+  return "feed";
 }
 
 const headerIconButtonClass =
@@ -38,15 +41,23 @@ function surfaceSwitchCopy(shellMode?: ShellMode): {
 function OptionsMenu({
   account,
   onOpenAccount,
+  onOpenAbout,
   onOpenHome,
   onSwitchSurface,
   shellMode,
+  version,
+  hasUpdateNotice,
+  pendingUpdateVersion,
 }: {
   account?: OwlivoAccount | null;
   onOpenAccount: () => void;
+  onOpenAbout?: () => void;
   onOpenHome?: () => void;
   onSwitchSurface?: () => void;
   shellMode?: ShellMode;
+  version?: string;
+  hasUpdateNotice?: boolean;
+  pendingUpdateVersion?: string | null;
 }) {
   const [open, setOpen] = useState(false);
   const runAction = (action: () => void) => {
@@ -168,6 +179,38 @@ function OptionsMenu({
             <span>{surfaceCopy.label}</span>
           </button>
         ) : null}
+
+        {version ? (
+          <>
+            <div className="my-1 h-px bg-border/70" role="separator" />
+            <button
+              type="button"
+              className="flex w-full items-center justify-between gap-2 rounded-[7px] px-2.5 py-1.5 text-left text-[11px] text-muted-foreground transition-[background-color,color,transform] duration-[150ms] ease-[var(--ease-out)] hover:bg-accent hover:text-foreground active:scale-[0.98] motion-reduce:active:scale-100 focus-visible:bg-accent focus-visible:outline-none"
+              title={
+                pendingUpdateVersion
+                  ? `发现新版本 v${pendingUpdateVersion}，点击查看更新`
+                  : "查看当前版本与更新日志"
+              }
+              onClick={() => (onOpenAbout ? runAction(onOpenAbout) : setOpen(false))}
+            >
+              <span className="flex items-center gap-1.5 tabular-nums">
+                <span>当前版本</span>
+                <span className="font-medium text-foreground/85">v{version}</span>
+              </span>
+              {pendingUpdateVersion ? (
+                <span className="shrink-0 rounded-full bg-primary/12 px-1.5 py-0.5 text-[9.5px] font-medium leading-none tabular-nums text-primary">
+                  有新版
+                </span>
+              ) : hasUpdateNotice ? (
+                <span className="shrink-0 rounded-full bg-primary/12 px-1.5 py-0.5 text-[9.5px] font-medium leading-none text-primary">
+                  已更新
+                </span>
+              ) : (
+                <ChevronRight className="size-3 shrink-0 opacity-65" strokeWidth={1.75} />
+              )}
+            </button>
+          </>
+        ) : null}
       </PopoverContent>
     </Popover>
   );
@@ -178,6 +221,7 @@ export function ReaderHeader({
   onModeChange,
   onOpenSettings,
   onOpenAccount,
+  onOpenAbout,
   onOpenHome,
   onAddSource,
   onRefresh,
@@ -187,12 +231,16 @@ export function ReaderHeader({
   homeScrollSyncEnabled,
   onToggleHomeScrollSync,
   account,
+  version,
+  hasUpdateNotice = false,
+  pendingUpdateVersion,
   children,
 }: {
   mode: ReaderMode;
   onModeChange: (mode: ReaderMode) => void;
   onOpenSettings: () => void;
   onOpenAccount: () => void;
+  onOpenAbout?: () => void;
   onOpenHome?: () => void;
   onAddSource?: () => void;
   onRefresh?: () => void;
@@ -202,6 +250,9 @@ export function ReaderHeader({
   homeScrollSyncEnabled?: boolean;
   onToggleHomeScrollSync?: () => void;
   account?: OwlivoAccount | null;
+  version?: string;
+  hasUpdateNotice?: boolean;
+  pendingUpdateVersion?: string | null;
   children?: ReactNode;
 }) {
   const hasViewActions = Boolean(
@@ -213,8 +264,9 @@ export function ReaderHeader({
       <nav className="flex h-full items-center gap-5" aria-label="阅读模式">
         {(
           [
-            ["subscriptions", "订阅"],
+            ["feed", "动态"],
             ["square", "广场"],
+            ["subscriptions", "特别关注"],
           ] as const
         ).map(([value, label]) => (
           <button
@@ -259,8 +311,8 @@ export function ReaderHeader({
             type="button"
             variant="ghost"
             className="h-7 gap-1 rounded-full px-2.5 text-[11.5px] font-medium text-muted-foreground transition-[background-color,color,transform] duration-150 hover:bg-accent hover:text-foreground active:scale-[0.97]"
-            aria-label="添加订阅"
-            title="添加雪球、微博或 X 信息源"
+            aria-label="添加特别关注"
+            title="添加雪球、微博或 X 特别关注"
             onClick={onAddSource}
           >
             <Plus className="size-3.5" strokeWidth={1.9} />
@@ -276,8 +328,8 @@ export function ReaderHeader({
               headerIconButtonClass,
               refreshing && "bg-primary/12 text-primary disabled:opacity-100",
             )}
-            aria-label={mode === "square" ? "刷新广场" : "刷新订阅"}
-            title={refreshing ? "正在同步最新动态…" : mode === "square" ? "刷新广场" : "刷新订阅"}
+            aria-label={mode === "feed" ? "刷新动态" : mode === "square" ? "刷新广场" : "刷新特别关注"}
+            title={refreshing ? "正在同步最新动态…" : mode === "feed" ? "刷新动态" : mode === "square" ? "刷新广场" : "刷新特别关注"}
             disabled={refreshing}
             onClick={onRefresh}
           >
@@ -294,19 +346,35 @@ export function ReaderHeader({
           type="button"
           variant="ghost"
           size="icon"
-          className={headerIconButtonClass}
+          className={cn("relative", headerIconButtonClass)}
           aria-label="打开设置"
-          title="设置"
+          title={
+            pendingUpdateVersion
+              ? `设置（发现新版本 v${pendingUpdateVersion}）`
+              : hasUpdateNotice
+                ? "设置（已更新至新版本）"
+                : "设置"
+          }
           onClick={onOpenSettings}
         >
           <Settings className="size-4" strokeWidth={1.75} />
+          {hasUpdateNotice ? (
+            <span
+              aria-hidden="true"
+              className="absolute top-1.5 right-1.5 size-1.5 rounded-full bg-primary"
+            />
+          ) : null}
         </Button>
         <OptionsMenu
           account={account}
           onOpenAccount={onOpenAccount}
+          onOpenAbout={onOpenAbout}
           onOpenHome={onOpenHome}
           onSwitchSurface={onSwitchSurface}
           shellMode={shellMode}
+          version={version}
+          hasUpdateNotice={hasUpdateNotice}
+          pendingUpdateVersion={pendingUpdateVersion}
         />
       </div>
     </header>

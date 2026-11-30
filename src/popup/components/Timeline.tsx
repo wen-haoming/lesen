@@ -610,6 +610,9 @@ export function Timeline({
   const positionsRef = useRef<Record<string, ReadingPosition>>({});
   const positionsLoadedRef = useRef(false);
   const persistTimerRef = useRef<number | null>(null);
+  const autoFillKeyRef = useRef<string>("");
+  const onScrollNearEndRef = useRef(onScrollNearEnd);
+  onScrollNearEndRef.current = onScrollNearEnd;
   const anchorOf = useCallback((post: Post) => postAnchorKey(post, activeFeedKey), [activeFeedKey]);
   const contextPosts = useMemo(() => posts.map(anchorOf), [posts, anchorOf]);
 
@@ -950,10 +953,42 @@ export function Timeline({
     restoreContextPosition,
   ]);
 
+  const maybeAutoFillViewport = useCallback(
+    (scroller: HTMLDivElement | null) => {
+      if (
+        !scroller ||
+        scroller.clientHeight === 0 ||
+        loadingMore ||
+        loadMoreDone ||
+        refreshing ||
+        posts.length === 0
+      ) {
+        return;
+      }
+      if (scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight >= 240) return;
+      const fillKey = `${contextKey}:${posts.length}`;
+      if (autoFillKeyRef.current === fillKey) return;
+      autoFillKeyRef.current = fillKey;
+      onScrollNearEndRef.current();
+    },
+    [contextKey, loadMoreDone, loadingMore, posts.length, refreshing],
+  );
+
+  useEffect(() => {
+    autoFillKeyRef.current = "";
+  }, [contextKey]);
+
+  useEffect(() => {
+    if (!scrollerEl) return;
+    const frame = requestAnimationFrame(() => maybeAutoFillViewport(scrollerEl));
+    return () => cancelAnimationFrame(frame);
+  }, [scrollerEl, maybeAutoFillViewport]);
+
   useEffect(() => {
     const scroller = scrollerEl;
     if (!scroller || typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(() => {
+      maybeAutoFillViewport(scroller);
       const anchor = anchorRef.current;
       // 前置钉住期间必须继续按原帖补偿延迟布局；回顶飞行或同步滚动跟随期间跳过，避免把跟随列拉回旧锚点。
       if (
@@ -970,7 +1005,7 @@ export function Timeline({
     const first = scroller.firstElementChild;
     if (first instanceof HTMLElement) observer.observe(first);
     return () => observer.disconnect();
-  }, [applyAnchor, scrollerEl, contextPosts]);
+  }, [applyAnchor, maybeAutoFillViewport, scrollerEl, contextPosts]);
 
   useEffect(() => {
     if (!scrollerEl || !scrollToTopToken) return;

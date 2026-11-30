@@ -1,13 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { toast } from "sonner";
 import { Toaster } from "@/components/ui/sonner";
 import { FEED_ALL, feedKey, parseFeedKey } from "@/lib/config";
 import { mergeAppearance, resolveColorScheme } from "@/lib/appearance";
+import { useExtensionUpdate } from "@/hooks/useExtensionUpdate";
 import { useOwlivoAccount } from "@/hooks/useOwlivoAccount";
 import { useReader } from "@/hooks/useReader";
 import { useSubscriptionBackup } from "@/hooks/useSubscriptionBackup";
 import type { SharedReader } from "./ReaderApp";
 import { cn } from "@/lib/utils";
 import { AddSourceDialog, type PickerPlatform } from "./components/AddSourceDialog";
+import { FollowingFeedBoard } from "./components/FollowingFeedBoard";
 import { HomeBoard } from "./components/HomeBoard";
 import { SettingsDialog, type SettingsSection } from "./components/SettingsDialog";
 import { ReaderHeader, initialReaderMode, type ReaderMode } from "./components/ReaderHeader";
@@ -24,26 +27,58 @@ export function SharedHomeApp({ reader }: { reader: SharedReader }) {
   const [addOpen, setAddOpen] = useState(false);
   const [readerMode, setReaderMode] = useState<ReaderMode>(initialReaderMode);
   const [syncHomeScroll, setSyncHomeScroll] = useState(false);
+  const [feedRefreshing, setFeedRefreshing] = useState(false);
   const [squareRefreshing, setSquareRefreshing] = useState(false);
+  const [updateBannerDismissed, setUpdateBannerDismissed] = useState(false);
   const owlivoAuth = useOwlivoAccount(!reader.state.previewMode);
+  const extensionUpdate = useExtensionUpdate(!reader.state.previewMode);
   const homeInitialRefreshDoneRef = useRef(false);
+  const updateToastShownRef = useRef<string | null>(null);
 
   useEffect(() => {
-    const onBusy = (event: Event) => {
+    const notice = extensionUpdate.justUpdated;
+    if (!notice || updateToastShownRef.current === notice.version) return;
+    updateToastShownRef.current = notice.version;
+    toast(`已更新至 v${notice.version}`, {
+      action: {
+        label: "查看更新",
+        onClick: () => {
+          setSettingsSection("about");
+          setSettingsOpen(true);
+        },
+      },
+    });
+  }, [extensionUpdate.justUpdated]);
+
+  useEffect(() => {
+    const onSquareBusy = (event: Event) => {
       const detail = (event as CustomEvent<{ busy?: boolean }>).detail;
       setSquareRefreshing(Boolean(detail?.busy));
     };
-    window.addEventListener("owlivo:square-busy", onBusy);
-    return () => window.removeEventListener("owlivo:square-busy", onBusy);
+    const onFeedBusy = (event: Event) => {
+      const detail = (event as CustomEvent<{ busy?: boolean }>).detail;
+      setFeedRefreshing(Boolean(detail?.busy));
+    };
+    window.addEventListener("owlivo:square-busy", onSquareBusy);
+    window.addEventListener("owlivo:feed-busy", onFeedBusy);
+    return () => {
+      window.removeEventListener("owlivo:square-busy", onSquareBusy);
+      window.removeEventListener("owlivo:feed-busy", onFeedBusy);
+    };
   }, []);
 
   useEffect(() => {
-    if (reader.state.previewMode || !reader.feedList.length || homeInitialRefreshDoneRef.current) {
+    if (
+      readerMode !== "subscriptions" ||
+      reader.state.previewMode ||
+      !reader.feedList.length ||
+      homeInitialRefreshDoneRef.current
+    ) {
       return;
     }
     homeInitialRefreshDoneRef.current = true;
     void reader.refresh({ maxAgeMs: 2 * 60 * 1000, feedKey: FEED_ALL });
-  }, [reader.feedList.length, reader.refresh, reader.state.previewMode]);
+  }, [readerMode, reader.feedList.length, reader.refresh, reader.state.previewMode]);
 
   const adoptSource = useCallback(
     async (
@@ -123,12 +158,19 @@ export function SharedHomeApp({ reader }: { reader: SharedReader }) {
         mode={readerMode}
         onModeChange={setReaderMode}
         account={owlivoAuth.account}
+        version={extensionUpdate.version}
+        hasUpdateNotice={extensionUpdate.hasUpdateNotice}
+        pendingUpdateVersion={extensionUpdate.pendingVersion}
         onOpenSettings={() => {
-          setSettingsSection("appearance");
+          setSettingsSection(extensionUpdate.hasUpdateNotice ? "about" : "appearance");
           setSettingsOpen(true);
         }}
         onOpenAccount={() => {
           setSettingsSection("account");
+          setSettingsOpen(true);
+        }}
+        onOpenAbout={() => {
+          setSettingsSection("about");
           setSettingsOpen(true);
         }}
         onAddSource={
@@ -140,20 +182,66 @@ export function SharedHomeApp({ reader }: { reader: SharedReader }) {
             : undefined
         }
         onRefresh={
-          readerMode === "subscriptions"
-            ? () => void reader.refresh({ feedKey: FEED_ALL })
-            : () => window.dispatchEvent(new Event("owlivo-refresh-square-hot"))
+          readerMode === "feed"
+            ? () => window.dispatchEvent(new Event("owlivo-refresh-following-feed"))
+            : readerMode === "subscriptions"
+              ? () => void reader.refresh({ feedKey: FEED_ALL })
+              : () => window.dispatchEvent(new Event("owlivo-refresh-square-hot"))
         }
-        refreshing={readerMode === "subscriptions" ? reader.state.refreshing : squareRefreshing}
+        refreshing={
+          readerMode === "feed"
+            ? feedRefreshing
+            : readerMode === "subscriptions"
+              ? reader.state.refreshing
+              : squareRefreshing
+        }
         shellMode={reader.shellMode}
         onSwitchSurface={() => void reader.switchSurface()}
-        homeScrollSyncEnabled={readerMode === "subscriptions" ? syncHomeScroll : undefined}
+        homeScrollSyncEnabled={
+          readerMode === "feed" || readerMode === "subscriptions" ? syncHomeScroll : undefined
+        }
         onToggleHomeScrollSync={
-          readerMode === "subscriptions"
+          readerMode === "feed" || readerMode === "subscriptions"
             ? () => setSyncHomeScroll((enabled) => !enabled)
             : undefined
         }
       />
+      {extensionUpdate.pendingVersion && !updateBannerDismissed ? (
+        <div
+          role="status"
+          className="flex shrink-0 items-center justify-between gap-3 border-b border-primary/20 bg-primary/[0.06] px-4 py-1.5 text-[11.5px] text-foreground"
+        >
+          <span className="truncate">
+            发现新版本 <strong className="font-semibold tabular-nums">v{extensionUpdate.pendingVersion}</strong>，重启扩展即可生效
+          </span>
+          <div className="flex shrink-0 items-center gap-2">
+            <button
+              type="button"
+              className="rounded-md bg-primary px-2 py-0.5 text-[11px] font-medium text-primary-foreground transition-opacity hover:opacity-90"
+              onClick={extensionUpdate.applyUpdate}
+            >
+              立即重启
+            </button>
+            <button
+              type="button"
+              className="text-[11px] text-muted-foreground hover:text-foreground"
+              aria-label="暂不更新"
+              onClick={() => setUpdateBannerDismissed(true)}
+            >
+              稍后
+            </button>
+          </div>
+        </div>
+      ) : null}
+      <div
+        className={cn(
+          "min-h-0 min-w-0 flex-1 flex-col",
+          readerMode === "feed" ? "flex" : "hidden",
+        )}
+        aria-hidden={readerMode !== "feed"}
+      >
+        <FollowingFeedBoard reader={reader} active={readerMode === "feed"} syncScroll={syncHomeScroll} />
+      </div>
       <div
         className={cn(
           "min-h-0 min-w-0 flex-1 flex-col",
@@ -180,6 +268,16 @@ export function SharedHomeApp({ reader }: { reader: SharedReader }) {
         onExportSubscriptions={exportSubscriptions}
         onImportSubscriptions={importSubscriptions}
         onCopyShareText={copyShareText}
+        extensionUpdate={{
+          version: extensionUpdate.version,
+          pendingVersion: extensionUpdate.pendingVersion,
+          justUpdated: extensionUpdate.justUpdated,
+          checking: extensionUpdate.checking,
+          checkFeedback: extensionUpdate.checkFeedback,
+          onCheckForUpdate: extensionUpdate.checkForUpdate,
+          onApplyUpdate: extensionUpdate.applyUpdate,
+          onAcknowledgeUpdated: extensionUpdate.acknowledgeUpdated,
+        }}
         initialSection={settingsSection}
       />
       <AddSourceDialog
