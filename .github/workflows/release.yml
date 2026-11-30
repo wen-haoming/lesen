@@ -150,7 +150,7 @@ jobs:
           path: dist-artifacts/lesen-${{ needs.resolve-version.outputs.version }}-chrome-store.zip
 
   github-release:
-    needs: [resolve-version, test-build, official-zip]
+    needs: [resolve-version, test-build]
     if: github.event_name == 'push' || inputs.create_github_release == true
     runs-on: ubuntu-latest
     steps:
@@ -159,8 +159,7 @@ jobs:
           fetch-depth: 0
       - uses: actions/download-artifact@v4
         with:
-          pattern: lesen-${{ needs.resolve-version.outputs.version }}-*
-          merge-multiple: true
+          name: lesen-${{ needs.resolve-version.outputs.version }}-artifacts
           path: release-assets
       - name: Idempotent release guard
         env:
@@ -178,22 +177,8 @@ jobs:
             echo ""
             echo "## 下载与校验"
             echo ""
-            echo "**可安装包（侧载）**：附件 \`lesen-${{ needs.resolve-version.outputs.version }}-sideload-chrome-mv3.zip\` 解压后在 Chrome「开发者模式」→「加载已解压的扩展程序」指向解压目录。"
-            echo "**非安装用途**：\`lesen-*-source.tar.gz\` 为源码归档；PNG 截图为商店/说明用，不能直接当扩展安装。"
-            echo ""
-            echo "**与 Chrome 网上应用店版的差异（本 Release 默认构建）**：不含官方生产 OAuth/分析公网配置，需自配 \`.env.production.local\` 后本地 \`pnpm build\` 才能得到与商店接近的登录能力；**无自动更新**，版本需自行跟进后续 Release。"
-            echo "无需自配即可用的能力：本地阅读、雪球/X/微博源（在各自站点登录前提下）、设置与公开广场等核心浏览功能（以当前构建为准）。"
-            echo ""
-            echo "校验：\`SHA256SUMS.txt\`；安装步骤详见 [docs/RELEASE_DOWNLOADS.md](https://github.com/${{ github.repository }}/blob/main/docs/RELEASE_DOWNLOADS.md)。"
-            echo "Chrome 网上应用店送审与自动更新仍走既有 CNB/运维流程；本 GitHub Release **不**代表商店已上架新版本。"
+            echo "下载附件 \`lesen-${{ needs.resolve-version.outputs.version }}-sideload-chrome-mv3.zip\` 并解压。在 Chrome 扩展程序页面开启开发者模式，点击「加载已解压的扩展程序」，选择解压后的目录。"
           } >> release-notes.md
-      - name: Collect assets
-        if: env.RELEASE_EXISTS != '1'
-        run: |
-          find release-assets -type f \( -name '*.tar.gz' -o -name '*.zip' -o -name 'SHA256SUMS.txt' -o -name 'manifest.json' -o -name 'PROVENANCE.json' -o -name '*.png' -o -name 'SOURCES.json' \) -print
-          mkdir -p upload
-          find release-assets -type f \( -name '*.tar.gz' -o -name '*.zip' -o -name 'SHA256SUMS.txt' -o -name 'manifest.json' -o -name 'PROVENANCE.json' -o -name '*.png' -o -name 'SOURCES.json' \) -exec cp {} upload/ \;
-          test -n "$(find upload -maxdepth 1 -name 'lesen-*-sideload-chrome-mv3.zip' -print -quit)" || (echo "Missing sideload zip in release assets" && exit 1)
       - name: Create GitHub Release
         if: env.RELEASE_EXISTS != '1'
         uses: softprops/action-gh-release@v2
@@ -201,7 +186,7 @@ jobs:
           tag_name: ${{ needs.resolve-version.outputs.tag }}
           name: Lesen v${{ needs.resolve-version.outputs.version }}
           body_path: release-notes.md
-          files: upload/*
-          fail_on_unmatched_files: false
+          files: release-assets/lesen-${{ needs.resolve-version.outputs.version }}-sideload-chrome-mv3.zip
+          fail_on_unmatched_files: true
           make_latest: true
           draft: false
