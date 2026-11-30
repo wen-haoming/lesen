@@ -14,7 +14,8 @@ describe("releaseNotesForVersion", () => {
     const notes = releaseNotesForVersion(markdown, version);
     expect(notes).not.toBeNull();
     expect(notes).toContain(version);
-    expect(notes).toContain("微博");
+    expect(notes).toMatch(/^- .+/m);
+    expect(releaseNotesForVersion(markdown, "1.8.10")).toContain("微博");
     expect(releaseNotesForVersion(markdown, "9.9.9")).toBeNull();
   });
 
