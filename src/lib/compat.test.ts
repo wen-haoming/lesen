@@ -18,6 +18,7 @@ import {
   X_SUGGESTIONS,
 } from "./x-suggestions";
 import {
+  classifyWeiboSessionFromNames,
   classifyXSessionFromNames,
   classifyXueqiuSession,
   shouldShowLoginCta,
@@ -218,18 +219,31 @@ describe("X default picker list", () => {
 });
 
 describe("platform session classification", () => {
-  it("classifies xueqiu without treating network-only token as logged-out", () => {
+  it("classifies xueqiu without treating network-only token or explicit logout as logged-in", () => {
     expect(classifyXueqiuSession({ readable: false })).toBe("unknown");
     expect(classifyXueqiuSession({ readable: true, hasToken: true })).toBe("unknown");
     expect(classifyXueqiuSession({ readable: true, uid: "1" })).toBe("logged-in");
     expect(classifyXueqiuSession({ readable: true, hasLoginFlag: true })).toBe("logged-in");
+    expect(
+      classifyXueqiuSession({ readable: true, uid: "1517329481234", explicitLoggedOut: true }),
+    ).toBe("logged-out");
     expect(classifyXueqiuSession({ readable: true })).toBe("logged-out");
   });
 
-  it("classifies X by cookie names only", () => {
+  it("classifies X by auth_token only and ignores guest ct0", () => {
     expect(classifyXSessionFromNames(["auth_token", "ct0"], true)).toBe("logged-in");
+    expect(classifyXSessionFromNames(["ct0", "guest_id"], true)).toBe("logged-out");
     expect(classifyXSessionFromNames(["guest_id"], true)).toBe("logged-out");
     expect(classifyXSessionFromNames([], false)).toBe("unknown");
+  });
+
+  it("classifies Weibo by requiring SUB plus authenticated marker and ignores visitor SUB", () => {
+    expect(classifyWeiboSessionFromNames(["SUB", "SSOLoginState"], true)).toBe("logged-in");
+    expect(classifyWeiboSessionFromNames(["SUB", "ALF"], true)).toBe("logged-in");
+    expect(classifyWeiboSessionFromNames(["SUB", "SCF"], true)).toBe("logged-in");
+    expect(classifyWeiboSessionFromNames(["SUB", "SUBP", "XSRF-TOKEN"], true)).toBe("logged-out");
+    expect(classifyWeiboSessionFromNames(["SUB"], true)).toBe("logged-out");
+    expect(classifyWeiboSessionFromNames([], false)).toBe("unknown");
   });
 
   it("shows login CTA only for logged-out", () => {

@@ -4,17 +4,13 @@ import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Toaster } from "@/components/ui/sonner";
 import { mergeAppearance, resolveColorScheme } from "@/lib/appearance";
-import { FEED_ALL, feedKey } from "@/lib/config";
+import { FEED_ALL, feedKey, parseFeedKey } from "@/lib/config";
 import { useOwlivoAccount } from "@/hooks/useOwlivoAccount";
 import { useReader } from "@/hooks/useReader";
-import {
-  createSubscriptionBackup,
-  formatSubscriptionShareText,
-  parseSubscriptionBackup,
-} from "@/lib/subscription-backup";
+import { useSubscriptionBackup } from "@/hooks/useSubscriptionBackup";
 import { cn } from "@/lib/utils";
 import { AddSourceDialog, AddSourcePanel, type PickerPlatform } from "./components/AddSourceDialog";
-import { SettingsDialog } from "./components/SettingsDialog";
+import { SettingsDialog, type SettingsSection } from "./components/SettingsDialog";
 import { openHomePage } from "@/lib/home-page";
 import { ReaderHeader, initialReaderMode, type ReaderMode } from "./components/ReaderHeader";
 import { SquareBoard } from "./components/SquareBoard";
@@ -46,14 +42,15 @@ export function ReaderApp({ reader }: { reader: SharedReader }) {
   const searchInputRef = useRef<HTMLInputElement>(null);
   const [addOpen, setAddOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [settingsSection, setSettingsSection] = useState<"appearance" | "account" | "data">("appearance");
+  const [settingsSection, setSettingsSection] = useState<SettingsSection>("appearance");
   const [scrollToTopToken, setScrollToTopToken] = useState(0);
   const [squareRefreshing, setSquareRefreshing] = useState(false);
+  const [batchAdding, setBatchAdding] = useState(false);
   const owlivoAuth = useOwlivoAccount(!reader.state.previewMode);
   const hydrated = reader.shellReady !== false;
   const hasSources = reader.feedList.length > 0;
   const canPickSources = true;
-  const showHomeAddPanel = hydrated && !hasSources && canPickSources;
+  const showHomeAddPanel = hydrated && (!hasSources || batchAdding) && canPickSources;
 
   useEffect(() => {
     if (reader.state.openAddDialog && hasSources) setAddOpen(true);
@@ -80,11 +77,27 @@ export function ReaderApp({ reader }: { reader: SharedReader }) {
           if (!next && reader.state.settings.query) reader.setQuery("");
           return next;
         });
+        return;
       }
+      if (event.metaKey || event.ctrlKey || event.altKey || event.key.toLowerCase() !== "r") return;
+      const target = event.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      if (document.querySelector('[role="dialog"]')) return;
+      event.preventDefault();
+      if (readerMode === "subscriptions") void reader.refresh();
+      else window.dispatchEvent(new Event("owlivo-refresh-square-hot"));
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [hasSources, reader.setQuery, reader.state.settings.query, readerMode]);
+  }, [hasSources, reader.refresh, reader.setQuery, reader.state.settings.query, readerMode]);
   useEffect(() => {
     if (!searchOpen) return;
     const frame = requestAnimationFrame(() => searchInputRef.current?.focus());
@@ -105,17 +118,24 @@ export function ReaderApp({ reader }: { reader: SharedReader }) {
   const statusLine = [reader.countLabel, reader.syncLabel].filter(Boolean).join(" · ");
   const showDevChrome = Boolean(import.meta.env.DEV && reader.state.previewMode && DevPreviewChrome);
 
-  const adoptSource = useCallback(async (candidate: {
-    platform: PickerPlatform; id: string; name?: string; avatar?: string;
-  }) => {
+  const adoptSource = useCallback(async (
+    candidate: { platform: PickerPlatform; id: string; name?: string; avatar?: string },
+    opts?: { deferRefresh?: boolean; silentToast?: boolean; batch?: boolean },
+  ) => {
     const input = candidate.platform === "x" ? "@" + candidate.id
       : candidate.platform === "weibo" ? "https://weibo.com/u/" + candidate.id
         : String(candidate.id);
-    const result = await reader.addSource(input, {
-      id: String(candidate.id), name: candidate.name, avatar: candidate.avatar,
-      platform: candidate.platform,
-    });
-    if (result.ok && result.source) await activateFeed(feedKey(result.source));
+    const result = await reader.addSource(
+      input,
+      {
+        id: String(candidate.id), name: candidate.name, avatar: candidate.avatar,
+        platform: candidate.platform,
+      },
+      { silentToast: opts?.silentToast, batch: opts?.batch },
+    );
+    if (result.ok && result.source && !opts?.deferRefresh) {
+      await activateFeed(feedKey(result.source));
+    }
     if (!result.ok) {
       const map: Record<string, string> = {
         PROFILE_MISMATCH: "无法确认该用户身份（返回资料与所选不一致），未添加",
@@ -126,47 +146,44 @@ export function ReaderApp({ reader }: { reader: SharedReader }) {
     }
     return result;
   }, [activateFeed, reader.addSource, reader.setNotice]);
+  const handleBatchAdopted = useCallback((addedKeys: string[]) => {
+    if (!addedKeys.length) return;
+    // 批量添加时切到聚合流，并按平台限额首批仅拉取少量源（每平台最多 2 个、总计最多 3 个），
+    // 避免同时触发大量请求导致平台风控；其余信息源点击头像或手动刷新即可按需读取。
+    const perPlatform = new Map<string, number>();
+    const initialKeys: string[] = [];
+    for (const key of addedKeys) {
+      if (initialKeys.length >= 3) break;
+      const platform = parseFeedKey(key).platform;
+      const count = perPlatform.get(platform) || 0;
+      if (count >= 2) continue;
+      perPlatform.set(platform, count + 1);
+      initialKeys.push(key);
+    }
+    void reader.selectFeed(FEED_ALL, { skipLoad: true });
+    if (initialKeys.length) {
+      void reader.refresh({ maxAgeMs: 2 * 60 * 1000, feedKeys: initialKeys });
+    }
+    reader.showToast(
+      addedKeys.length > initialKeys.length
+        ? `已添加 ${addedKeys.length} 个信息源；为避免风控已先拉取前 ${initialKeys.length} 个，其余点头像按需读取`
+        : `已添加 ${addedKeys.length} 个信息源，正在逐个读取动态`,
+    );
+  }, [reader.refresh, reader.selectFeed, reader.showToast]);
   const refreshPickerPlatform = useCallback((platform: PickerPlatform) => {
     if (platform === "xueqiu") { void reader.retryAccount(); void reader.probeSessions(true); return; }
     void reader.probeSessions(true, { refreshXueqiuAccount: false });
   }, [reader.probeSessions, reader.retryAccount]);
-  const exportSubscriptions = useCallback(() => {
-    try {
-      const backup = createSubscriptionBackup(reader.state.sources);
-      const blob = new Blob([JSON.stringify(backup, null, 2) + "\n"], { type: "application/json" });
-      const url = URL.createObjectURL(blob); const anchor = document.createElement("a");
-      anchor.href = url; anchor.download = `lesen-subscriptions-${new Date().toISOString().slice(0, 10)}.json`;
-      document.body.appendChild(anchor); anchor.click(); anchor.remove();
-      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-      return { ok: true as const, count: backup.sources.length };
-    } catch { return { ok: false as const, count: 0, error: "无法生成订阅备份文件" }; }
-  }, [reader.state.sources]);
-  const importSubscriptions = useCallback(async (file: File) => {
-    if (file.size > 1024 * 1024) return { ok: false as const, added: 0, total: 0, error: "备份文件不能超过 1 MB" };
-    try {
-      const backup = parseSubscriptionBackup(await file.text());
-      const result = await reader.importSources(backup.sources);
-      return { ...result, imported: backup.sources.length };
-    } catch (error) {
-      return { ok: false as const, added: 0, total: reader.state.sources.length, error: error instanceof Error ? error.message : "无法读取订阅备份" };
-    }
-  }, [reader.importSources, reader.state.sources.length]);
-  const copyShareText = useCallback(async () => {
-    const text = formatSubscriptionShareText(reader.state.sources);
-    if (!text) return { ok: false as const, count: 0, error: "当前还没有可分享的订阅" };
-    try {
-      await navigator.clipboard.writeText(text);
-      return { ok: true as const, count: reader.state.sources.length };
-    } catch {
-      return { ok: false as const, count: 0, error: "无法写入剪贴板，请手动导出订阅文件" };
-    }
-  }, [reader.state.sources]);
+  const { exportSubscriptions, importSubscriptions, copyShareText } = useSubscriptionBackup(
+    reader.state.sources,
+    reader.importSources,
+  );
   const toastTheme = resolveColorScheme(mergeAppearance(reader.state.settings).colorScheme);
   const loginNotices = { onLoginXueqiu: reader.openXueqiuLogin, onLoginX: reader.openXLogin, onLoginWeibo: reader.openWeiboLogin };
   const pickerProps = {
     sources: reader.state.sources, following: reader.state.following, status: reader.state.status,
     platformSessions: reader.state.platformSessions, initialTab: reader.state.addPickerTab,
-    onAdopt: adoptSource, onRemoveSubscribed: (key: string) => reader.removeSource(key),
+    onAdopt: adoptSource, onBatchComplete: handleBatchAdopted, onRemoveSubscribed: (key: string) => reader.removeSource(key),
     onSearchX: reader.searchXUsers, onSearchUsers: reader.searchUsers,
     onLoadXFollowing: reader.loadXFollowing, onLoadWeiboFollowing: reader.loadWeiboFollowing,
     ...loginNotices,
@@ -192,7 +209,7 @@ export function ReaderApp({ reader }: { reader: SharedReader }) {
           <SourceStrip feedList={reader.feedList} activeFeedKey={reader.activeFeedKey} isAllFeed={reader.isAllFeed}
             refreshing={reader.state.refreshing} timelines={reader.state.timelines} timelineAck={reader.state.timelineAck}
             syncLabel={reader.syncLabel} onSelectAll={() => void activateFeed(FEED_ALL)} onSelectFeed={(key) => void activateFeed(key)}
-            onRemoveFeed={(key) => void reader.removeSource(key)} onAdd={() => { if (showHomeAddPanel) return; setAddOpen(true); void reader.probeSessions(true); }} />
+            onRemoveFeed={(key) => void reader.removeSource(key)} onReorderFeed={(fromKey, toKey) => void reader.reorderSources(fromKey, toKey)} onAdd={() => { if (showHomeAddPanel) return; setAddOpen(true); void reader.probeSessions(true); }} />
           {showSearch ? <div className="shrink-0 px-4 pb-2"><Input ref={searchInputRef} id="q" type="search" placeholder="搜索正文或引用" autoComplete="off" spellCheck={false} aria-label="搜索帖子" value={reader.state.settings.query} onChange={(event) => reader.setQuery(event.target.value)} onKeyDown={(event) => { if (event.key === "Escape") { event.preventDefault(); if (reader.state.settings.query) reader.setQuery(""); setSearchOpen(false); } }} className="h-7 rounded-[7px] border-border/70 bg-muted/40 text-[11.5px] focus-visible:bg-background" /></div> : null}
           <div className="sr-only" aria-live="polite">{reader.state.notice ? "" : statusLine}</div>
           {reader.state.notice ? <Alert className="mx-4 mb-1 shrink-0 border-0 bg-muted/60 px-2.5 py-1 text-[10.5px] leading-[1.5] [&>svg]:hidden" role="status" aria-live="polite"><AlertDescription className="text-[10.5px] text-muted-foreground">{reader.state.notice}</AlertDescription></Alert> : null}
@@ -211,7 +228,7 @@ export function ReaderApp({ reader }: { reader: SharedReader }) {
               <Skeleton className="h-3 w-3/4" />
             </div>
           </div>
-        ) : showHomeAddPanel ? <AddSourcePanel active variant="page" {...pickerProps} onImportSubscriptions={importSubscriptions} onSelectSubscribed={(key) => void reader.selectFeed(key)} /> :
+        ) : showHomeAddPanel ? <AddSourcePanel active variant="page" {...pickerProps} onBatchStateChange={setBatchAdding} onImportSubscriptions={importSubscriptions} onSelectSubscribed={(key) => void reader.selectFeed(key)} /> :
           <Timeline posts={reader.visiblePosts} feedList={reader.feedList} timelines={reader.state.timelines} activeFeedKey={reader.activeFeedKey} isAllFeed={reader.isAllFeed}
             query={reader.state.settings.query} density={reader.state.settings.density} translateEnabled={reader.state.settings.translateX !== false}
             showSingleSourceAvatars={reader.capabilities?.showSingleSourceAvatars === true}

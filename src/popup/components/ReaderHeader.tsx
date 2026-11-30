@@ -7,6 +7,7 @@ import {
   Link2,
   LogIn,
   PanelRight,
+  Plus,
   RefreshCw,
   Search,
   Settings,
@@ -66,18 +67,24 @@ function OptionsMenu({
           type="button"
           variant="ghost"
           size="icon"
-          className={cn(headerIconButtonClass, open && "bg-accent text-foreground")}
+          className={cn("relative", headerIconButtonClass, open && "bg-accent text-foreground")}
           aria-label="更多操作"
           aria-expanded={open}
           title={account ? `更多操作（已登录：${account.nickname}）` : "更多操作"}
         >
           <Ellipsis className="size-4" strokeWidth={1.75} />
+          {account ? (
+            <span
+              aria-hidden="true"
+              className="absolute top-1.5 right-1.5 size-1.5 rounded-full bg-primary"
+            />
+          ) : null}
         </Button>
       </PopoverTrigger>
       <PopoverContent
         align="end"
         sideOffset={6}
-        className="w-56 rounded-xl border border-border/90 bg-popover p-1.5 text-popover-foreground shadow-[0_8px_24px_-6px_rgba(15,23,42,0.14),0_2px_6px_-2px_rgba(15,23,42,0.06)] dark:shadow-[0_10px_28px_-6px_rgba(0,0,0,0.48)]"
+        className="w-56 rounded-xl border border-border bg-popover p-1.5 text-popover-foreground"
       >
         {account ? (
           <button
@@ -173,6 +180,7 @@ export function ReaderHeader({
   onOpenSettings,
   onOpenAccount,
   onOpenHome,
+  onAddSource,
   onRefresh,
   refreshing = false,
   shellMode,
@@ -189,6 +197,7 @@ export function ReaderHeader({
   onOpenSettings: () => void;
   onOpenAccount: () => void;
   onOpenHome?: () => void;
+  onAddSource?: () => void;
   onRefresh?: () => void;
   refreshing?: boolean;
   shellMode?: ShellMode;
@@ -202,7 +211,7 @@ export function ReaderHeader({
 }) {
   const showSearchButton = Boolean(onToggleSearch && mode === "subscriptions");
   const hasViewActions = Boolean(
-    children || showSearchButton || onRefresh || onToggleHomeScrollSync,
+    children || showSearchButton || onAddSource || onRefresh || onToggleHomeScrollSync,
   );
 
   return (
@@ -233,6 +242,37 @@ export function ReaderHeader({
       </nav>
       <div className="flex items-center gap-1">
         {children}
+        {onToggleHomeScrollSync ? (
+          <Button
+            type="button"
+            variant="ghost"
+            className={cn(
+              "h-7 gap-1.5 rounded-full px-2.5 text-[11.5px] font-medium text-muted-foreground transition-[background-color,color,transform] duration-150 hover:bg-accent hover:text-foreground active:scale-[0.97]",
+              homeScrollSyncEnabled && "bg-primary/10 text-primary hover:bg-primary/15 hover:text-primary",
+            )}
+            aria-label={homeScrollSyncEnabled ? "关闭三列同步滚动" : "开启三列同步滚动"}
+            role="switch"
+            aria-checked={homeScrollSyncEnabled}
+            title={homeScrollSyncEnabled ? "关闭三列同步滚动" : "开启三列同步滚动"}
+            onClick={onToggleHomeScrollSync}
+          >
+            <Link2 className="size-3.5" strokeWidth={1.75} />
+            <span>同步滚动</span>
+          </Button>
+        ) : null}
+        {onAddSource ? (
+          <Button
+            type="button"
+            variant="ghost"
+            className="h-7 gap-1 rounded-full px-2.5 text-[11.5px] font-medium text-muted-foreground transition-[background-color,color,transform] duration-150 hover:bg-accent hover:text-foreground active:scale-[0.97]"
+            aria-label="添加订阅"
+            title="添加雪球、微博或 X 信息源"
+            onClick={onAddSource}
+          >
+            <Plus className="size-3.5" strokeWidth={1.9} />
+            <span>添加</span>
+          </Button>
+        ) : null}
         {showSearchButton && onToggleSearch ? (
           <Button
             type="button"
@@ -259,24 +299,6 @@ export function ReaderHeader({
             onClick={onRefresh}
           >
             <RefreshCw className={cn("size-4", refreshing && "animate-spin")} strokeWidth={1.75} />
-          </Button>
-        ) : null}
-        {onToggleHomeScrollSync ? (
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            className={cn(
-              headerIconButtonClass,
-              homeScrollSyncEnabled && "bg-accent text-foreground",
-            )}
-            aria-label={homeScrollSyncEnabled ? "关闭三列同步滚动" : "开启三列同步滚动"}
-            role="switch"
-            aria-checked={homeScrollSyncEnabled}
-            title={homeScrollSyncEnabled ? "关闭三列同步滚动" : "开启三列同步滚动"}
-            onClick={onToggleHomeScrollSync}
-          >
-            <Link2 className="size-4" strokeWidth={1.75} />
           </Button>
         ) : null}
         {hasViewActions ? (

@@ -62,12 +62,17 @@ export type AddSourcePanelProps = {
   initialTab?: PickerPlatform;
   variant?: "dialog" | "page";
   className?: string;
-  onAdopt: (candidate: {
-    platform: PickerPlatform;
-    id: string;
-    name?: string;
-    avatar?: string;
-  }) => Promise<{ ok: boolean; error?: string }>;
+  onAdopt: (
+    candidate: {
+      platform: PickerPlatform;
+      id: string;
+      name?: string;
+      avatar?: string;
+    },
+    opts?: { deferRefresh?: boolean; silentToast?: boolean; batch?: boolean },
+  ) => Promise<{ ok: boolean; error?: string }>;
+  onBatchComplete?: (addedKeys: string[]) => void;
+  onBatchStateChange?: (active: boolean) => void;
   onSelectSubscribed: (feedKey: string) => void;
   /** 取消订阅：从信息源里移除该用户 */
   onRemoveSubscribed: (feedKey: string) => Promise<void> | void;
@@ -146,7 +151,7 @@ function FollowingList({
           spellCheck={false}
           autoComplete="off"
           disabled={searchDisabled}
-          className="pl-8 pr-16"
+          className={cn("pl-8", searching ? "pr-16" : "pr-3")}
           onChange={(event) => onSearchChange(event.target.value)}
           onKeyDown={(event) => {
             if (event.key === "Enter") {
@@ -209,6 +214,8 @@ export function AddSourcePanel({
   variant = "dialog",
   className,
   onAdopt,
+  onBatchComplete,
+  onBatchStateChange,
   onSelectSubscribed,
   onRemoveSubscribed,
   onSearchX,
@@ -242,6 +249,7 @@ export function AddSourcePanel({
   const [weiboFollowReload, setWeiboFollowReload] = useState(0);
   const [pending, setPending] = useState<PendingPick[]>([]);
   const [confirming, setConfirming] = useState(false);
+  const [confirmProgress, setConfirmProgress] = useState<{ done: number; total: number } | null>(null);
   const [importingList, setImportingList] = useState(false);
   const [removingKey, setRemovingKey] = useState("");
   const [subscribedExpanded, setSubscribedExpanded] = useState(false);
@@ -564,17 +572,42 @@ export function AddSourcePanel({
     if (!pending.length || confirming) return;
     setConfirming(true);
     const queue = [...pending];
+    const isBatch = queue.length > 1;
+    if (isBatch) onBatchStateChange?.(true);
+    setConfirmProgress(isBatch ? { done: 0, total: queue.length } : null);
     const failed: PendingPick[] = [];
-    for (const row of queue) {
-      const result = await onAdopt({
-        platform: row.platform,
-        id: String(row.id),
-        name: row.name,
-        avatar: row.avatar,
-      });
-      if (!result.ok) failed.push(row);
+    const addedKeys: string[] = [];
+    try {
+      for (let index = 0; index < queue.length; index += 1) {
+        const row = queue[index];
+        const result = await onAdopt(
+          {
+            platform: row.platform,
+            id: String(row.id),
+            name: row.name,
+            avatar: row.avatar,
+          },
+          isBatch ? { deferRefresh: true, silentToast: true, batch: true } : undefined,
+        );
+        if (result.ok) {
+          addedKeys.push(feedKey({ platform: row.platform, id: String(row.id) }));
+        } else {
+          failed.push(row);
+        }
+        if (isBatch) setConfirmProgress({ done: index + 1, total: queue.length });
+        // 无预设昵称的纯 ID 查资料场景适当错峰，避免短时间触发平台限频
+        if (isBatch && index < queue.length - 1 && !row.name) {
+          await new Promise((resolve) => window.setTimeout(resolve, 260));
+        }
+      }
+    } finally {
+      setConfirming(false);
+      setConfirmProgress(null);
+      if (isBatch) onBatchStateChange?.(false);
     }
-    setConfirming(false);
+    if (isBatch && addedKeys.length) {
+      onBatchComplete?.(addedKeys);
+    }
     if (failed.length) {
       setPending(failed);
       return;
@@ -676,13 +709,7 @@ export function AddSourcePanel({
   };
 
   const xqSession = platformSessions.xueqiu;
-  const xueqiuChecking = false;
-  const xueqiuNeedsLogin = false;
-  const xueqiuUnknown = false;
   const weiboSession = platformSessions.weibo;
-  const weiboNeedsLogin = false;
-  const weiboChecking = false;
-  const weiboUnknown = false;
 
   const refreshPlatform = (platform: PickerPlatform) => {
     if (onRefreshPlatform) {
@@ -809,46 +836,6 @@ export function AddSourcePanel({
           description={error || "可粘贴雪球主页链接或用户 ID。"}
         />
       );
-    } else if (xueqiuChecking) {
-      pickerBody = (
-        <StateEmpty title="正在检测雪球登录" description="登录后可读取关注列表。">
-          <Button type="button" onClick={() => refreshPlatform("xueqiu")}>
-            重新检查
-          </Button>
-        </StateEmpty>
-      );
-    } else if (xueqiuNeedsLogin) {
-      pickerBody = (
-        <StateEmpty
-          title="请先登录雪球"
-          description={`登录后才能读取关注列表。状态：${sessionHint(xqSession)}`}
-        >
-          <div className="flex flex-wrap justify-center gap-2">
-            <Button type="button" variant="default" onClick={onLoginXueqiu}>
-              去雪球登录
-            </Button>
-            <Button type="button" onClick={() => refreshPlatform("xueqiu")}>
-              重新检查
-            </Button>
-          </div>
-        </StateEmpty>
-      );
-    } else if (xueqiuUnknown) {
-      pickerBody = (
-        <StateEmpty
-          title="雪球登录状态未知"
-          description="可能是网络或页面未就绪，不代表未登录。可重试或前往雪球确认。"
-        >
-          <div className="flex flex-wrap justify-center gap-2">
-            <Button type="button" variant="default" onClick={onLoginXueqiu}>
-              去雪球登录
-            </Button>
-            <Button type="button" onClick={() => refreshPlatform("xueqiu")}>
-              重新检查
-            </Button>
-          </div>
-        </StateEmpty>
-      );
     } else {
       pickerBody = (
         <div className="flex flex-col gap-0.5">
@@ -864,7 +851,7 @@ export function AddSourcePanel({
           {!xueqiuFollowingRows.length ? (
             <StateEmpty title="暂无雪球关注">
               <EmptyDescription className="text-[11px] leading-[1.6]">
-                平台登录已关闭。直接搜索公开雪球用户，或粘贴用户主页链接即可添加。
+                未读取到雪球关注列表。可点上方「刷新关注」重试，或直接搜索公开雪球用户 / 粘贴主页链接。
               </EmptyDescription>
             </StateEmpty>
           ) : null}
@@ -886,63 +873,23 @@ export function AddSourcePanel({
           description={error || "也可粘贴 weibo.com/u/用户ID 主页链接。"}
         />
       );
-    } else if (weiboChecking) {
-      pickerBody = (
-        <StateEmpty title="正在检测微博登录" description="登录后可读取关注列表。">
-          <Button type="button" onClick={() => refreshPlatform("weibo")}>
-            重新检查
-          </Button>
-        </StateEmpty>
-      );
-    } else if (weiboNeedsLogin) {
-      pickerBody = (
-        <StateEmpty
-          title="请先登录微博"
-          description={`登录后才能读取关注列表。状态：${sessionHint(weiboSession)}`}
-        >
-          <div className="flex flex-wrap justify-center gap-2">
-            <Button type="button" variant="default" onClick={onLoginWeibo}>
-              去微博登录
-            </Button>
-            <Button type="button" onClick={() => refreshPlatform("weibo")}>
-              重新检查
-            </Button>
-          </div>
-        </StateEmpty>
-      );
-    } else if (weiboUnknown) {
-      pickerBody = (
-        <StateEmpty
-          title="微博登录状态未知"
-          description="可能是网络或页面未就绪，不代表未登录。可重试或前往微博确认。"
-        >
-          <div className="flex flex-wrap justify-center gap-2">
-            <Button type="button" variant="default" onClick={onLoginWeibo}>
-              去微博登录
-            </Button>
-            <Button type="button" onClick={() => refreshPlatform("weibo")}>
-              重新检查
-            </Button>
-          </div>
-        </StateEmpty>
-      );
     } else {
-      const followHint =
-        weiboFollowReason === "NOT_LOGGED_IN"
-          ? "平台登录已关闭。直接搜索公开微博用户，或粘贴公开主页链接即可添加。"
-          : weiboFollowReason === "NO_SELF_UID"
-            ? "已检测到登录痕迹，但未能识别当前账号。点上方「重新获取」再试一次。"
-            : "没有读到微博关注列表。点上方「重新获取」再试一次。";
+      const weiboNeedsLogin =
+        weiboFollowState === "error" &&
+        (weiboFollowReason === "NOT_LOGGED_IN" || weiboFollowReason === "NO_SELF_UID");
+      const followHint = weiboNeedsLogin
+        ? "当前微博未登录或登录已失效。登录后可直选关注，也可直接搜索公开微博用户或粘贴主页链接。"
+        : "没有读到微博关注列表，点上方「刷新关注」再试一次。";
       pickerBody = (
         <div className="flex flex-col gap-0.5">
           <div className="mb-1 flex flex-wrap items-center gap-2 px-2 py-1 text-[10.5px] text-muted-foreground">
-            <span>微博 · {sessionHint(weiboSession)}</span>
+            <span>微博 · {weiboNeedsLogin ? "登录已失效" : sessionHint(weiboSession)}</span>
             {weiboFollowState === "loading" ? <span>· 正在读取关注</span> : null}
             {renderPlatformRefreshButton("weibo")}
           </div>
           {renderCollapsibleSubscribed(subscribedWeibo, "weibo")}
           <div className="px-2 py-1.5 text-[10.5px] font-semibold text-muted-foreground">
-            我的关注 · {weiboFollowState === "ready" ? weiboFollowingRows.length : "…"}
+            我的关注 · {weiboFollowState === "loading" ? "…" : weiboFollowingRows.length}
           </div>
           {weiboFollowState === "loading" && !weiboFollowingRows.length ? (
             <div className="flex flex-col gap-2 p-2">
@@ -954,6 +901,17 @@ export function AddSourcePanel({
           {weiboFollowState !== "loading" && !weiboFollowingRows.length ? (
             <div className="px-3 py-3 text-[11px] leading-[1.6] text-muted-foreground">
               <p>{followHint}</p>
+              {weiboNeedsLogin ? (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="mt-2"
+                  onClick={onLoginWeibo}
+                >
+                  去登录
+                </Button>
+              ) : null}
             </div>
           ) : null}
         </div>
@@ -986,16 +944,16 @@ export function AddSourcePanel({
       );
     }
   } else {
-    const followHint =
-      xFollowReason === "NOT_LOGGED_IN"
-        ? "平台登录已关闭。直接搜索公开 X 用户，或输入 @用户名即可添加。"
-        : xFollowReason === "RATE_LIMITED"
-          ? "X 暂时限制了关注列表，稍后再试。"
-          : "没有读到 X 关注列表。";
+    const xNeedsLogin = xFollowState === "error" && xFollowReason === "NOT_LOGGED_IN";
+    const followHint = xNeedsLogin
+      ? "当前 X 未登录或登录已失效。登录后可直选关注，也可直接搜索公开 X 用户或输入 @用户名。"
+      : xFollowReason === "RATE_LIMITED"
+        ? "X 暂时限制了关注列表，稍后再试。"
+        : "没有读到 X 关注列表，可点上方「刷新关注」重试。";
     pickerBody = (
       <div className="flex flex-col gap-0.5">
         <div className="mb-1 flex flex-wrap items-center gap-2 px-2 py-1 text-[10.5px] text-muted-foreground">
-          <span>X · {sessionHint(platformSessions.x)}</span>
+          <span>X · {xNeedsLogin ? "登录已失效" : sessionHint(platformSessions.x)}</span>
           {xFollowState === "loading" ? <span>· 正在读取关注</span> : null}
           {renderPlatformRefreshButton("x")}
         </div>
@@ -1007,7 +965,7 @@ export function AddSourcePanel({
           {defaultX.suggestions.slice(0, 6).map((person) => renderRow(person, "x"))}
         </div>
         <div className="px-2 py-1.5 text-[10.5px] font-semibold text-muted-foreground">
-          我的关注 · {xFollowState === "ready" ? xFollowingRows.length : "…"}
+          我的关注 · {xFollowState === "loading" ? "…" : xFollowingRows.length}
         </div>
         {xFollowState === "loading" && !xFollowingRows.length ? (
           <div className="flex flex-col gap-2 p-2">
@@ -1019,7 +977,17 @@ export function AddSourcePanel({
         {xFollowState !== "loading" && !xFollowingRows.length ? (
           <div className="px-3 py-3 text-[11px] leading-[1.6] text-muted-foreground">
             <p>{followHint}</p>
-            {xFollowState === "error" && xFollowReason !== "NOT_LOGGED_IN" ? (
+            {xNeedsLogin ? (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                className="mt-2"
+                onClick={onLoginX}
+              >
+                去登录
+              </Button>
+            ) : xFollowState === "error" ? (
               <Button
                 type="button"
                 size="sm"
@@ -1159,7 +1127,9 @@ export function AddSourcePanel({
           onClick={() => void confirmPending()}
         >
           {confirming
-            ? "添加中…"
+            ? confirmProgress
+              ? `添加中 (${confirmProgress.done}/${confirmProgress.total})…`
+              : "添加中…"
             : pending.length
               ? `确认添加 ${pending.length} 人`
               : "确认添加"}
@@ -1218,6 +1188,7 @@ export function AddSourceDialog({
   platformSessions,
   initialTab = "x",
   onAdopt,
+  onBatchComplete,
   onSelectSubscribed,
   onRemoveSubscribed,
   onSearchX,
@@ -1237,12 +1208,16 @@ export function AddSourceDialog({
   status: string;
   platformSessions: PlatformSessions;
   initialTab?: PickerPlatform;
-  onAdopt: (candidate: {
-    platform: PickerPlatform;
-    id: string;
-    name?: string;
-    avatar?: string;
-  }) => Promise<{ ok: boolean; error?: string }>;
+  onAdopt: (
+    candidate: {
+      platform: PickerPlatform;
+      id: string;
+      name?: string;
+      avatar?: string;
+    },
+    opts?: { deferRefresh?: boolean; silentToast?: boolean; batch?: boolean },
+  ) => Promise<{ ok: boolean; error?: string }>;
+  onBatchComplete?: (addedKeys: string[]) => void;
   onSelectSubscribed: (feedKey: string) => void;
   onRemoveSubscribed: (feedKey: string) => Promise<void> | void;
   onSearchX: (query: string) => Promise<{ ok: boolean; users: Candidate[]; error?: string }>;
@@ -1280,6 +1255,7 @@ export function AddSourceDialog({
           initialTab={initialTab}
           variant="dialog"
           onAdopt={onAdopt}
+          onBatchComplete={onBatchComplete}
           onSelectSubscribed={onSelectSubscribed}
           onRemoveSubscribed={onRemoveSubscribed}
           onSearchX={onSearchX}

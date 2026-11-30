@@ -136,7 +136,11 @@ function useAgentReader(): SharedReader {
     } catch (error) { setState((prev) => ({ ...prev, timelineError: { ...prev.timelineError, [key]: { error: error instanceof Error ? error.message : "读取失败" } } })); }
     finally { setState((prev) => ({ ...prev, loadingMore: false })); }
   }, [activeFeedKey, demoModeActive, feedList, state.loadingMore, state.previewMode]);
-  const addSource = useCallback(async (input: string, hint?: { id?: string; name?: string; avatar?: string; platform?: string }) => {
+  const addSource = useCallback(async (
+    input: string,
+    hint?: { id?: string; name?: string; avatar?: string; platform?: string },
+    opts?: { silentToast?: boolean; batch?: boolean },
+  ) => {
     const normalizedInput = String(input || "").trim();
     const numericId = normalizedInput.match(/^\d+$/)?.[0];
     const spec = hint?.platform === "weibo" && numericId
@@ -151,6 +155,10 @@ function useAgentReader(): SharedReader {
     const selectedSource = existing || source;
     const selectedKey = feedKey(selectedSource);
     const nextSources = existing ? state.sources : [...state.sources, source];
+    if (opts?.batch) {
+      if (!existing) persist({ sources: nextSources });
+      return { ok: true as const, source: existing || source };
+    }
     if (!existing) persist({ sources: nextSources, selectedFeedKey: selectedKey });
     else persist({ selectedFeedKey: selectedKey });
     await selectFeed(selectedKey);
@@ -160,6 +168,16 @@ function useAgentReader(): SharedReader {
     }
     return { ok: true as const, source: existing || source };
   }, [demoModeActive, feedList, persist, refresh, selectFeed, state.previewMode, state.sources]);
+  const reorderSources = useCallback(async (fromKey: string, toKey: string) => {
+    if (!fromKey || !toKey || fromKey === toKey) return;
+    const fromIndex = state.sources.findIndex((source) => feedKey(source).toLowerCase() === fromKey.toLowerCase());
+    const toIndex = state.sources.findIndex((source) => feedKey(source).toLowerCase() === toKey.toLowerCase());
+    if (fromIndex < 0 || toIndex < 0 || fromIndex === toIndex) return;
+    const next = [...state.sources];
+    const [moved] = next.splice(fromIndex, 1);
+    next.splice(toIndex, 0, moved);
+    persist({ sources: next });
+  }, [persist, state.sources]);
   const removeSource = useCallback(async (key: string) => {
     const sources = state.sources.filter((source) => feedKey(source).toLowerCase() !== key.toLowerCase());
     const selectedFeedKey = activeFeedKeyRef.current.toLowerCase() === key.toLowerCase() ? FEED_ALL : activeFeedKeyRef.current;
@@ -210,7 +228,7 @@ function useAgentReader(): SharedReader {
   }, []);
   useEffect(() => { applyAppearance(mergeAppearance(state.settings)); }, [state.settings]);
   const reader = {
-    state, feedList, visiblePosts, activeFeedKey, isAllFeed, syncLabel: "", countLabel: `${visiblePosts.length} 条`, ready: true,
+    state, feedList, visiblePosts, activeFeedKey, isAllFeed, syncLabel: "", countLabel: `${visiblePosts.length} 条`, ready: true, shellReady: true,
     showLogin: false, selectFeed, refresh, acknowledgeLatest: (keys: string[]) => {
       const acknowledgements: Record<string, number> = {};
       for (const key of new Set(keys.map((value) => String(value || "").trim()).filter(Boolean))) {
@@ -222,7 +240,7 @@ function useAgentReader(): SharedReader {
     }, toggleSort: async () => { updateReaderPrefs({ sort: state.settings.sort === "desc" ? "asc" : "desc" }); },
     cycleDensity: () => updateReaderPrefs({ density: (state.settings.density === "compact" ? "comfortable" : state.settings.density === "comfortable" ? "spacious" : "compact") as DisplayDensity }),
     setQuery: (query: string) => updateReaderPrefs({ query }), toggleNotify: hostUnavailable, updateReaderPrefs, previewNotification: async () => ({ ok: false, error: "此宿主不支持系统通知", needsSettings: false }),
-    addSource, removeSource, importSources: async (sources: FeedSource[]) => {
+    addSource, reorderSources, removeSource, importSources: async (sources: FeedSource[]) => {
       const valid = sources.filter((source) => source && ["xueqiu", "x", "weibo"].includes(source.platform) && String(source.id || "").trim());
       const map = new Map(state.sources.map((source) => [feedKey(source).toLowerCase(), source]));
       for (const source of valid) map.set(feedKey(source).toLowerCase(), { ...source, id: String(source.id).trim() });

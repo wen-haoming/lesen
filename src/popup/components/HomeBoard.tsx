@@ -65,6 +65,8 @@ export function HomeBoard({ reader, syncScroll = false }: { reader: Reader; sync
   const previewOrderRef = useRef<Platform[] | null>(null);
   const savedOrderRef = useRef(savedOrder);
   savedOrderRef.current = savedOrder;
+  const timelinesRef = useRef(reader.state.timelines);
+  timelinesRef.current = reader.state.timelines;
   const widthsRef = useRef(widths);
   const dragCleanupRef = useRef<(() => void) | null>(null);
   const syncFrameRef = useRef<number | null>(null);
@@ -80,7 +82,7 @@ export function HomeBoard({ reader, syncScroll = false }: { reader: Reader; sync
       const source = (event.target as HTMLElement).closest<HTMLElement>(
         '[data-scroll-sync-key="home"]',
       );
-      if (!source) return;
+      if (!source || source.dataset.syncScrolling === "1") return;
       syncPendingRef.current = { host: event.currentTarget, source, top: source.scrollTop };
       if (syncFrameRef.current !== null) return;
       syncFrameRef.current = requestAnimationFrame(() => {
@@ -91,11 +93,21 @@ export function HomeBoard({ reader, syncScroll = false }: { reader: Reader; sync
         const scrollers = pending.host.querySelectorAll<HTMLElement>(
           '[data-scroll-sync-key="home"]',
         );
+        const touched: HTMLElement[] = [];
         scrollers.forEach((scroller) => {
           if (scroller !== pending.source && Math.abs(scroller.scrollTop - pending.top) > 1) {
+            scroller.dataset.syncScrolling = "1";
             scroller.scrollTop = pending.top;
+            touched.push(scroller);
           }
         });
+        if (touched.length) {
+          requestAnimationFrame(() => {
+            touched.forEach((scroller) => {
+              delete scroller.dataset.syncScrolling;
+            });
+          });
+        }
       });
     },
     [syncScroll],
@@ -303,17 +315,29 @@ export function HomeBoard({ reader, syncScroll = false }: { reader: Reader; sync
     [reader.updateReaderPrefs],
   );
 
+  const [loadingMoreColumn, setLoadingMoreColumn] = useState<Platform | null>(null);
+
+  useEffect(() => {
+    if (!reader.state.loadingMore) setLoadingMoreColumn(null);
+  }, [reader.state.loadingMore]);
+
   const selectFeed = useCallback(
     (platform: Platform, feedKey?: string) => {
+      // 首页列内筛选仅作用于当前列，不污染侧栏全局选中源；若该源尚无缓存则补拉一次。
       setSelectedByPlatform((current) => {
         const next = { ...current };
         if (feedKey) next[platform] = feedKey;
         else delete next[platform];
         return next;
       });
-      void reader.selectFeed(feedKey || FEED_ALL);
+      if (feedKey) {
+        const cached = timelinesRef.current[feedKey];
+        if (!Array.isArray(cached) || cached.length === 0) {
+          void reader.refresh({ maxAgeMs: 2 * 60 * 1000, feedKey });
+        }
+      }
     },
-    [reader.selectFeed],
+    [reader.refresh],
   );
 
   const refreshSingleColumn = useCallback(
@@ -323,6 +347,15 @@ export function HomeBoard({ reader, syncScroll = false }: { reader: Reader; sync
       void reader.refresh({ feedKeys });
     },
     [reader.refresh],
+  );
+
+  const loadMoreColumn = useCallback(
+    (platform: Platform, feedKeys: string[]) => {
+      if (!feedKeys.length) return;
+      setLoadingMoreColumn(platform);
+      void reader.maybeLoadMore({ feedKeys: feedKeys.slice(0, 3) });
+    },
+    [reader.maybeLoadMore],
   );
 
   const hiddenMedia = Array.isArray(reader.state.settings.homeHiddenMedia)
@@ -344,68 +377,96 @@ export function HomeBoard({ reader, syncScroll = false }: { reader: Reader; sync
   );
 
   return (
-    <div
-      ref={boardRef}
-      className="relative flex min-h-0 min-w-0 flex-1 overflow-x-auto overflow-y-hidden"
-      onScrollCapture={syncHomeScroll}
-    >
-      {activeOrder.map((platform, index) => (
-        <HomeColumn
-          key={platform}
-          platform={platform}
-          reader={reader}
-          first={index === 0}
-          last={index === activeOrder.length - 1}
-          width={widths[platform]}
-          dragged={dragged === platform}
-          resizing={resizingPlatform === platform}
-          columnRefreshing={
-            reader.state.refreshing &&
-            (refreshingColumn === null || refreshingColumn === platform)
-          }
-          selectedFeedKey={selectedByPlatform[platform]}
-          hiddenMediaKeys={hiddenMediaKeys}
-          onHideMedia={onHideMedia}
-          onSelectFeed={selectFeed}
-          onRefreshColumn={refreshSingleColumn}
-          onHeaderPointerDown={startHeaderPointerDrag}
-          onMoveKeyboard={moveByKeyboard}
-          onResize={resizePlatform}
-          onResizeActiveChange={setResizingPlatform}
-          onResetWidth={resetColumnWidth}
-          syncScroll={syncScroll}
-        />
-      ))}
-      {dragged ? (
-        <div
-          ref={ghostRef}
-          aria-hidden="true"
-          className="pointer-events-none fixed top-0 left-0 z-50 flex items-center gap-1.5 rounded-lg border border-primary/35 bg-popover/95 px-2.5 py-1.5 text-[12px] font-semibold text-popover-foreground shadow-lg backdrop-blur-sm"
-          style={{ transform: "translate3d(-9999px, -9999px, 0)" }}
-        >
-          <GripVertical className="size-3.5 text-muted-foreground" strokeWidth={1.8} />
-          <PlatformLogo platform={dragged} className="size-3.5" title={platformShort(dragged)} />
-          <span>{platformShort(dragged)}</span>
-        </div>
-      ) : null}
+    <div className="flex min-h-0 min-w-0 flex-1 justify-center overflow-hidden bg-muted/25">
+      <div
+        ref={boardRef}
+        className="relative flex min-h-0 w-full max-w-[1440px] min-w-0 flex-1 overflow-x-auto overflow-y-hidden border-x border-border/50 bg-background"
+        onScrollCapture={syncHomeScroll}
+      >
+        {activeOrder.map((platform, index) => (
+          <HomeColumn
+            key={platform}
+            platform={platform}
+            feedList={reader.feedList}
+            timelines={reader.state.timelines}
+            timelinePaging={reader.state.timelinePaging}
+            timelineError={reader.state.timelineError}
+            timelineFresh={reader.state.timelineFresh}
+            density={reader.state.settings.density}
+            sort={reader.state.settings.sort}
+            translateEnabled={reader.state.settings.translateX !== false}
+            previewMode={reader.state.previewMode}
+            globalRefreshing={reader.state.refreshing}
+            openPost={reader.openPost}
+            acknowledgeLatest={reader.acknowledgeLatest}
+            first={index === 0}
+            last={index === activeOrder.length - 1}
+            width={widths[platform]}
+            dragged={dragged === platform}
+            resizing={resizingPlatform === platform}
+            columnRefreshing={
+              reader.state.refreshing &&
+              (refreshingColumn === null || refreshingColumn === platform)
+            }
+            columnLoadingMore={reader.state.loadingMore && loadingMoreColumn === platform}
+            selectedFeedKey={selectedByPlatform[platform]}
+            hiddenMediaKeys={hiddenMediaKeys}
+            onHideMedia={onHideMedia}
+            onSelectFeed={selectFeed}
+            onRefreshColumn={refreshSingleColumn}
+            onLoadMoreColumn={loadMoreColumn}
+            onHeaderPointerDown={startHeaderPointerDrag}
+            onMoveKeyboard={moveByKeyboard}
+            onResize={resizePlatform}
+            onResizeActiveChange={setResizingPlatform}
+            onResetWidth={resetColumnWidth}
+            syncScroll={syncScroll}
+          />
+        ))}
+        {dragged ? (
+          <div
+            ref={ghostRef}
+            aria-hidden="true"
+            className="pointer-events-none fixed top-0 left-0 z-50 flex items-center gap-1.5 rounded-lg border border-primary/45 bg-popover px-2.5 py-1.5 text-[12px] font-semibold text-popover-foreground"
+            style={{ transform: "translate3d(-9999px, -9999px, 0)" }}
+          >
+            <GripVertical className="size-3.5 text-muted-foreground" strokeWidth={1.8} />
+            <PlatformLogo platform={dragged} className="size-3.5" title={platformShort(dragged)} />
+            <span>{platformShort(dragged)}</span>
+          </div>
+        ) : null}
+      </div>
     </div>
   );
 }
 
 type HomeColumnProps = {
   platform: Platform;
-  reader: Reader;
+  feedList: Reader["feedList"];
+  timelines: Reader["state"]["timelines"];
+  timelinePaging: Reader["state"]["timelinePaging"];
+  timelineError: Reader["state"]["timelineError"];
+  timelineFresh: Reader["state"]["timelineFresh"];
+  density: Reader["state"]["settings"]["density"];
+  sort: Reader["state"]["settings"]["sort"];
+  translateEnabled: boolean;
+  previewMode: boolean;
+  globalRefreshing: boolean;
+  openPost: Reader["openPost"];
+  acknowledgeLatest: Reader["acknowledgeLatest"];
   first: boolean;
   last: boolean;
   width?: number;
   dragged: boolean;
   resizing: boolean;
   columnRefreshing: boolean;
+  columnLoadingMore: boolean;
   selectedFeedKey?: string;
   hiddenMediaKeys: Set<string>;
   onHideMedia: (media: HomeHiddenMedia) => void;
   onSelectFeed: (platform: Platform, feedKey?: string) => void;
   onRefreshColumn: (platform: Platform, feedKeys: string[]) => void;
+  onLoadMoreColumn: (platform: Platform, feedKeys: string[]) => void;
   onHeaderPointerDown: (event: ReactPointerEvent<HTMLElement>, platform: Platform) => void;
   onMoveKeyboard: (platform: Platform, direction: -1 | 1) => void;
   onResize: (request: ResizeRequest) => void;
@@ -416,18 +477,31 @@ type HomeColumnProps = {
 
 const HomeColumn = memo(function HomeColumn({
   platform,
-  reader,
+  feedList,
+  timelines,
+  timelinePaging,
+  timelineError,
+  timelineFresh,
+  density,
+  sort,
+  translateEnabled,
+  previewMode,
+  globalRefreshing,
+  openPost,
+  acknowledgeLatest,
   first,
   last,
   width,
   dragged,
   resizing,
   columnRefreshing,
+  columnLoadingMore,
   selectedFeedKey: requestedFeedKey,
   hiddenMediaKeys,
   onHideMedia,
   onSelectFeed,
   onRefreshColumn,
+  onLoadMoreColumn,
   onHeaderPointerDown,
   onMoveKeyboard,
   onResize,
@@ -436,10 +510,7 @@ const HomeColumn = memo(function HomeColumn({
   syncScroll,
 }: HomeColumnProps) {
   const columnRef = useRef<HTMLElement | null>(null);
-  const feeds = useMemo(
-    () => feedsForPlatform(reader.feedList, platform),
-    [reader.feedList, platform],
-  );
+  const feeds = useMemo(() => feedsForPlatform(feedList, platform), [feedList, platform]);
   const selectedFeedKey = feeds.some((person) => person.key === requestedFeedKey)
     ? requestedFeedKey
     : undefined;
@@ -450,19 +521,18 @@ const HomeColumn = memo(function HomeColumn({
   const posts = useMemo(
     () =>
       collectPlatformPosts({
-        timelines: reader.state.timelines,
+        timelines,
         feedList: visibleFeeds,
         platform,
         // 首页不沿用侧栏搜索框，避免遗留关键字把整列滤空
         query: "",
-        sort: reader.state.settings.sort,
+        sort,
       }),
-    [reader.state.timelines, reader.state.settings.sort, visibleFeeds, platform],
+    [timelines, sort, visibleFeeds, platform],
   );
   const label = platformShort(platform);
   const loadMoreDone =
-    visibleFeeds.length > 0 &&
-    visibleFeeds.every((person) => reader.state.timelinePaging[person.key]?.done);
+    visibleFeeds.length > 0 && visibleFeeds.every((person) => timelinePaging[person.key]?.done);
   const feedKeys = useMemo(() => visibleFeeds.map((person) => person.key), [visibleFeeds]);
 
   const handleKeyReorder = (event: ReactKeyboardEvent<HTMLButtonElement>) => {
@@ -479,10 +549,9 @@ const HomeColumn = memo(function HomeColumn({
     <section
       ref={columnRef}
       className={cn(
-        "relative flex min-h-0 min-w-[280px] flex-col bg-background transition-colors duration-150 ease-[var(--ease-out)]",
-        !last && "border-r border-border/70",
-        dragged &&
-          "z-20 bg-primary/[0.03] ring-1 ring-inset ring-primary/45 shadow-[0_8px_28px_-12px_rgba(0,0,0,0.22)]",
+        "relative flex min-h-0 min-w-[300px] flex-col bg-background transition-colors duration-150 ease-[var(--ease-out)]",
+        !last && "border-r border-border/65",
+        dragged && "z-20 bg-primary/[0.03] ring-1 ring-inset ring-primary/45",
         resizing && "z-10 select-none",
       )}
       style={width ? { width, flex: "0 0 auto" } : { flex: "1 1 0%" }}
@@ -492,7 +561,7 @@ const HomeColumn = memo(function HomeColumn({
       <div
         onPointerDown={(event) => onHeaderPointerDown(event, platform)}
         className={cn(
-          "flex h-10 shrink-0 cursor-grab select-none items-center gap-2 border-b border-border/70 px-3 touch-none active:cursor-grabbing",
+          "flex h-10 shrink-0 cursor-grab select-none items-center gap-2 border-b border-border/65 px-3 touch-none active:cursor-grabbing",
           dragged && "bg-primary/[0.06]",
         )}
       >
@@ -500,26 +569,26 @@ const HomeColumn = memo(function HomeColumn({
           type="button"
           aria-label={`拖动${label}栏目排序（方向键可左右移动）`}
           title="按住拖动调整栏目顺序，或使用左右方向键移动"
-          className="flex size-6 -ml-1 items-center justify-center rounded-md text-muted-foreground/65 transition-colors hover:bg-muted/70 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          className="flex size-6 -ml-1 items-center justify-center rounded-md text-muted-foreground/60 transition-colors hover:bg-muted/70 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           onKeyDown={handleKeyReorder}
         >
           <GripVertical className="size-3.5" strokeWidth={1.8} />
         </button>
         <PlatformLogo platform={platform} className="size-3.5 shrink-0" title={label} />
-        <h2 className="min-w-0 flex-1 truncate text-[12px] font-semibold tracking-[-0.01em]">
+        <h2 className="min-w-0 flex-1 truncate text-[12.5px] font-semibold tracking-[-0.01em]">
           {label}
         </h2>
-        <span className="text-[10.5px] tabular-nums text-muted-foreground">
-          {visibleFeeds.length ? posts.length + " 条 · " + visibleFeeds.length + " 个源" : "未订阅"}
+        <span className="text-[10.5px] tabular-nums text-muted-foreground/85">
+          {visibleFeeds.length ? posts.length + " 条 · " + visibleFeeds.length + " 源" : "未订阅"}
         </span>
         <Button
           type="button"
           variant="ghost"
           size="icon"
           data-no-column-drag="true"
-          className="size-7 cursor-pointer rounded-[7px] text-muted-foreground"
+          className="size-7 cursor-pointer rounded-[7px] text-muted-foreground hover:text-foreground"
           aria-label={"刷新" + label}
-          disabled={reader.state.refreshing || visibleFeeds.length === 0}
+          disabled={globalRefreshing || visibleFeeds.length === 0}
           onClick={() => onRefreshColumn(platform, feedKeys)}
         >
           <RefreshCw
@@ -531,12 +600,12 @@ const HomeColumn = memo(function HomeColumn({
           />
         </Button>
       </div>
-      {feeds.length ? (
-        <div className="flex shrink-0 items-center gap-1.5 overflow-x-auto border-b border-border/50 px-3 py-1.5">
+      {feeds.length > 1 ? (
+        <div className="no-scrollbar flex shrink-0 items-center gap-1.5 overflow-x-auto border-b border-border/45 bg-muted/20 px-3 py-1.5">
           <button
             type="button"
             className={cn(
-              "h-6 shrink-0 rounded-full px-2 text-[10px] text-muted-foreground transition-colors hover:bg-muted",
+              "h-6 shrink-0 rounded-full px-2 text-[10.5px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground",
               !selectedFeedKey && "bg-primary/10 font-medium text-primary",
             )}
             aria-label={`查看全部${label}作者`}
@@ -570,26 +639,26 @@ const HomeColumn = memo(function HomeColumn({
       <Timeline
         posts={posts}
         feedList={visibleFeeds}
-        timelines={reader.state.timelines}
+        timelines={timelines}
         activeFeedKey={selectedFeedKey || FEED_ALL}
         isAllFeed={!selectedFeedKey}
         query=""
-        density={reader.state.settings.density}
-        translateEnabled={reader.state.settings.translateX !== false}
-        loadingMore={reader.state.loadingMore}
+        density={density}
+        translateEnabled={translateEnabled}
+        loadingMore={columnLoadingMore}
         refreshing={columnRefreshing}
         loadMoreDone={loadMoreDone}
-        timelineError={reader.state.timelineError}
-        onOpen={reader.openPost}
+        timelineError={timelineError}
+        onOpen={openPost}
         onScrollNearEnd={() => {
-          if (feedKeys.length) void reader.maybeLoadMore({ feedKeys });
+          if (feedKeys.length) onLoadMoreColumn(platform, feedKeys);
         }}
-        timelineFresh={reader.state.timelineFresh}
-        onAcknowledgeLatest={reader.acknowledgeLatest}
+        timelineFresh={timelineFresh}
+        onAcknowledgeLatest={acknowledgeLatest}
         emptyCopy={columnEmptyCopy(label)}
         surface="home"
         columnPlatform={platform}
-        persistPositions={!reader.state.previewMode}
+        persistPositions={!previewMode}
         scrollSyncKey={syncScroll ? "home" : undefined}
         hiddenMediaKeys={hiddenMediaKeys}
         onHideMedia={onHideMedia}

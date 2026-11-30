@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { Check, Copy } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   ACCOUNT_DELETE_NOTICE,
@@ -234,11 +235,16 @@ export function AccountSettings({
                   type="button"
                   variant="outline"
                   size="sm"
-                  className="shrink-0"
+                  className="shrink-0 gap-1"
                   disabled={busy}
                   onClick={() => void copyUserId(account.id)}
                   aria-label="复制用户 ID"
                 >
+                  {copiedId ? (
+                    <Check className="size-3 text-primary" />
+                  ) : (
+                    <Copy className="size-3" />
+                  )}
                   {copiedId ? "已复制" : "复制"}
                 </Button>
               </div>
@@ -426,8 +432,7 @@ export function AccountSettings({
 
       {canSignIn || account ? null : (
         <p className="mt-1.5 text-[10.5px] leading-[1.4] text-muted-foreground">
-          这与已完成的 Supabase 管理授权不是同一件事；还需要在 Google Cloud 创建「Chrome
-          扩展」类型的 OAuth 客户端，并把客户端 ID 登记到该项目的 Google 登录提供方。
+          云端同步功能暂未启用，当前所有订阅均安全保存在本机，也可使用下方导入导出备份。
         </p>
       )}
 
@@ -458,7 +463,11 @@ export function AccountSettings({
             <Button
               type="button"
               variant="outline"
-              className="text-destructive"
+              className={cn(
+                confirmDelete
+                  ? "border-destructive bg-destructive text-destructive-foreground hover:bg-destructive/90 hover:text-destructive-foreground"
+                  : "border-destructive/35 text-destructive hover:border-destructive/60 hover:bg-destructive/10 hover:text-destructive",
+              )}
               disabled={busy}
               onClick={() => {
                 if (!confirmDelete) {

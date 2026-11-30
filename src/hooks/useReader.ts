@@ -3,17 +3,14 @@ import {
   DEFAULT_SOURCES,
   FEED_ALL,
   fallbackPickerTab,
-  fallbackSelectedFeedKey,
   feedKey,
   isSupportedPlatform,
-  migrateKeyedStore,
   parseFeedKey,
   sanitizeHomeOrder,
   type FeedPerson,
   type FeedSource,
   type Platform,
 } from "@/lib/config";
-import { isPackagedAssetPath, pickAvatarSrc } from "@/lib/avatar-url";
 import {
   hasChromeRuntime,
   openNotificationSettings,
@@ -45,12 +42,8 @@ import {
   type ReadingSize,
   type ThemeStyle,
 } from "@/lib/appearance";
-import type { NotifyForm } from "@/lib/notify-logic";
-import { X_SUGGESTIONS } from "@/lib/x-suggestions";
 import {
-  ackRecordChanged,
   baselineTimelineAck,
-  mergeTimelineAck,
   newestPostTimestamp,
   normalizeTimelineFresh,
 } from "@/lib/source-update";
@@ -59,148 +52,31 @@ import { notifyLocalSubscriptionChange } from "@/lib/subscription-sync-runtime";
 import { toast } from "sonner";
 import { sendRuntime as sendAnalyticsMessage } from "@/lib/chrome-api";
 import { ANALYTICS_BUILD_ENABLED } from "@/lib/analytics-config";
+import {
+  DEFAULT_SETTINGS,
+  initialState,
+  mergeLoadedReaderState,
+  resolveAvatar,
+  type AccountStatus,
+  type DisplayDensity,
+  type HomeHiddenMedia,
+  type ReaderState,
+  type RefreshOptions,
+  type Settings,
+} from "./reader/reader-types";
+import { useReaderSearch } from "./reader/useReaderSearch";
+import { useReaderSurface } from "./reader/useReaderSurface";
 
-export type DisplayDensity = "compact" | "comfortable" | "spacious";
-
-export type HomeHiddenMedia = {
-  key: string;
-  url: string;
-  feedKey: string;
-  postId: string;
-  authorName: string;
-  platform: string;
-  context: "post" | "quote";
-  postText: string;
-};
-
-export type Settings = {
-  sort: "asc" | "desc";
-  query: string;
-  translateX: boolean;
-  notify: boolean;
-  /** 自动拉取间隔（分钟）。0 为关闭。缺省按 10 分钟。 */
-  refreshMinutes?: number;
-  /** system = 系统通知；quiet = 只更新列表不弹窗 */
-  notifyForm?: NotifyForm;
-  /** 工具栏图标打开的形态：弹窗或侧栏，只保留一种 */
-  surface?: "popup" | "sidebar";
-  /** 配色风格：砚灰 / 宣纸 / 水墨 / 青竹 / 雾蓝 / 暖沙 */
-  themeStyle?: ThemeStyle;
-  /** 明暗：浅色 / 深色 / 跟随系统 */
-  colorScheme?: ColorScheme;
-  /** 阅读字体：系统 / 黑体 / 宋体 / 楷体 / 圆体 / 霞鹜文楷 */
-  readingFont?: ReadingFont;
-  /** 整体尺寸：小 / 标准 / 大 / 特大 */
-  readingSize?: ReadingSize;
-  popupHeight: number | "fill";
-  density: DisplayDensity;
-  analyticsConsent?: boolean;
-  homeOrder?: Platform[];
-  homeColumnWidths?: Partial<Record<Platform, number>>;
-  homeHiddenMedia?: HomeHiddenMedia[];
-};
-
-export type AccountStatus = "checking" | "logged-in" | "logged-out" | "unknown" | "timeout";
-
-export type ReaderState = {
-  status: AccountStatus;
-  account: { id?: string; name?: string } | null;
-  session: Record<string, unknown> | null;
-  platformSessions: PlatformSessions;
-  following: Array<{ id: string; name: string; avatar?: string }>;
-  sources: FeedSource[];
-  timelines: Record<string, unknown[]>;
-  timelineSync: Record<string, number>;
-  /** 各源上次刷新到的最新帖时间。比它更新的帖子才亮头像红点。 */
-  timelineAck: Record<string, number>;
-  /** 相对本地时间线缓存，这次更新新出现的帖子 id。 */
-  timelineFresh: Record<string, string[]>;
-  timelineError: Record<string, { error?: string; at?: number }>;
-  timelinePaging: Record<string, { page: number; done: boolean; cursor?: string }>;
-  selectedUserId: string;
-  selectedFeedKey: string;
-  settings: Settings;
-  diagnostics: Record<string, unknown> | null;
-  pageError: string;
-  refreshing: boolean;
-  loadingMore: boolean;
-  notice: string;
-  previewMode: boolean;
-  previewBanner: string;
-  demoMode: DemoMode;
-  openAddDialog: boolean;
-  addPickerTab: "x" | "xueqiu" | "weibo";
-};
-
-const DEFAULT_SETTINGS: Settings = {
-  sort: "desc",
-  query: "",
-  translateX: true,
-  notify: true,
-  surface: "sidebar",
-  themeStyle: "graphite",
-  colorScheme: "light",
-  readingFont: "system",
-  readingSize: "md",
-  popupHeight: 600,
-  density: "comfortable",
-  analyticsConsent: true,
-};
-
-type RefreshOptions = { maxAgeMs?: number; feedKey?: string; feedKeys?: string[] };
-
-const initialState = (): ReaderState => ({
-  status: "checking",
-  account: null,
-  session: null,
-  platformSessions: {
-    xueqiu: "checking",
-    x: "checking",
-    weibo: "checking",
-  },
-  following: [],
-  sources: [],
-  timelines: {},
-  timelineSync: {},
-  timelineAck: {},
-  timelineFresh: {},
-  timelineError: {},
-  timelinePaging: {},
-  selectedUserId: "",
-  selectedFeedKey: FEED_ALL,
-  settings: { ...DEFAULT_SETTINGS },
-  diagnostics: null,
-  pageError: "",
-  refreshing: false,
-  loadingMore: false,
-  notice: "",
-  previewMode: false,
-  previewBanner: "",
-  demoMode: "timeline",
-  openAddDialog: false,
-  addPickerTab: "x",
-});
-
-function resolveAvatar(source: FeedSource, following: ReaderState["following"]): string {
-  let avatar = String(source.avatar || "").trim();
-  const platform = source.platform || "xueqiu";
-  // 雪球：无头像或非包内相对路径时，可回落到 following 缓存
-  if (
-    platform === "xueqiu" &&
-    (!avatar || (!/^https?:\/\//i.test(avatar) && !isPackagedAssetPath(avatar)))
-  ) {
-    const hit = following.find((p) => String(p.id) === String(source.id));
-    if (hit?.avatar) avatar = String(hit.avatar).trim();
-  }
-  // 统一走 normalizeAvatarCandidates：fixture 保本地，雪球相对路径走 xavatar
-  return pickAvatarSrc(avatar, platform).slice(0, 500);
-}
+export type { AccountStatus, DisplayDensity, HomeHiddenMedia, ReaderState, Settings };
 
 export function useReader() {
   const [state, setState] = useState<ReaderState>(initialState);
   const sourcesRef = useRef(state.sources);
   sourcesRef.current = state.sources;
   const selectedFeedKeyRef = useRef(state.selectedFeedKey);
+  selectedFeedKeyRef.current = state.selectedFeedKey;
+  const platformSessionsRef = useRef(state.platformSessions);
+  platformSessionsRef.current = state.platformSessions;
   const analyticsSentRef = useRef(false);
   const lastLoginReportRef = useRef<
     Partial<Record<"xueqiu" | "x" | "weibo", "logged-in" | "logged-out">>
@@ -209,7 +85,6 @@ export function useReader() {
     if (previewModeRef.current) return;
     void sendAnalyticsMessage({ type: "ANALYTICS_CAPTURE", event, properties });
   }, []);
-  selectedFeedKeyRef.current = state.selectedFeedKey;
   const timelinesRef = useRef(state.timelines);
   timelinesRef.current = state.timelines;
   const timelinePagingRef = useRef(state.timelinePaging);
@@ -238,7 +113,6 @@ export function useReader() {
   /** 仅侧栏刷新 / 下拉刷新为 true；头像切换触发的 LOAD_USER 不算 */
   const refreshIntentRef = useRef(false);
   const previewModeRef = useRef(false);
-  const browserWindowIdRef = useRef(0);
   const [shellReady, setShellReady] = useState(false);
   const sessionProbeRef = useRef<{ inFlight: boolean; lastAt: number }>({
     inFlight: false,
@@ -274,18 +148,39 @@ export function useReader() {
     }
   }, []);
 
+  const { searchXUsers, searchUsers, loadXFollowing, loadWeiboFollowing } =
+    useReaderSearch(previewModeRef);
+  const { requestSidebar, openWindow, openPopup, switchSurface, openSidebar } = useReaderSurface({
+    settings: state.settings,
+    shellReady,
+    previewModeRef,
+    setState,
+    setNotice,
+    showToast,
+  });
+
   const feedList = useMemo<FeedPerson[]>(() => {
     return state.sources
       .filter((s) => s && s.id && isSupportedPlatform(s.platform))
-      .map((source) => ({
-        platform: source.platform || "xueqiu",
-        id: String(source.id),
-        name: String(source.name || ""),
-        avatar: resolveAvatar(source, state.following),
-        key: feedKey(source),
-        pinned: true,
-      }));
-  }, [state.sources, state.following]);
+      .map((source) => {
+        const key = feedKey(source);
+        const timelineList = Array.isArray(state.timelines[key])
+          ? (state.timelines[key] as Post[])
+          : [];
+        const timelineAvatar =
+          timelineList.find((post) => !post?.isRetweet && post?.authorAvatar)?.authorAvatar ||
+          timelineList.find((post) => post?.authorAvatar)?.authorAvatar ||
+          "";
+        return {
+          platform: source.platform || "xueqiu",
+          id: String(source.id),
+          name: String(source.name || ""),
+          avatar: resolveAvatar(source, state.following) || timelineAvatar,
+          key,
+          pinned: true,
+        };
+      });
+  }, [state.sources, state.following, state.timelines]);
 
   const activeFeedKey = state.selectedFeedKey || FEED_ALL;
   const isAllFeed = activeFeedKey === FEED_ALL;
@@ -309,95 +204,14 @@ export function useReader() {
 
   const applyLoaded = useCallback((data: Record<string, unknown>) => {
     setState((prev) => {
-      const incomingTimelines = migrateKeyedStore(data.timelines) as Record<string, unknown[]>;
-      const timelineSync = migrateKeyedStore(data.timelineSync) as Record<string, number>;
-      const timelines: Record<string, unknown[]> = { ...prev.timelines };
-      for (const [key, value] of Object.entries(incomingTimelines)) {
-        const nextList = Array.isArray(value) ? value : [];
-        const prevList = Array.isArray(prev.timelines[key]) ? prev.timelines[key] : [];
-        const prevAt = Number(prev.timelineSync?.[key] || 0);
-        const nextAt = Number(timelineSync[key] || 0);
-        if (nextList.length === 0 && prevList.length > 0 && nextAt <= prevAt) continue;
-        timelines[key] = nextList;
-      }
-      const timelineError = migrateKeyedStore(data.timelineError) as ReaderState["timelineError"];
-      const timelinePaging = migrateKeyedStore(
-        data.timelinePaging,
-      ) as ReaderState["timelinePaging"];
-      const rawSettings = {
-        ...DEFAULT_SETTINGS,
-        ...(data.settings as Settings),
-        analyticsConsent: ANALYTICS_BUILD_ENABLED ? data.analyticsConsent !== false : false,
-      };
-      const appearance = normalizeAppearance(rawSettings);
-      const settings: Settings = {
-        ...rawSettings,
-        themeStyle: appearance.themeStyle,
-        colorScheme: appearance.colorScheme,
-        readingFont: appearance.readingFont,
-        readingSize: appearance.readingSize,
-      };
-      // 不读不写 authorReadAt：保留用户历史数据在 storage 中不动
-      // 外观 DOM 由下方 useEffect 根据 settings 套用（含 URL 会话覆盖）
-      let selectedFeedKey = String(data.selectedFeedKey || prev.selectedFeedKey || "");
-      const selectedUserId = String(data.selectedUserId || prev.selectedUserId || "");
-      if (!selectedFeedKey) {
-        selectedFeedKey = selectedUserId
-          ? /^\d+$/.test(selectedUserId)
-            ? "xueqiu:" + selectedUserId
-            : selectedUserId
-          : FEED_ALL;
-      }
-      const sources = Array.isArray(data.sources)
-        ? (data.sources as FeedSource[]).filter((s) => s && s.id && isSupportedPlatform(s.platform))
-        : prev.sources.filter((s) => s && s.id && isSupportedPlatform(s.platform));
-      const following = Array.isArray(data.following)
-        ? (data.following as ReaderState["following"]).filter(
-            (p) => p && /^\d+$/.test(String(p.id || "")) && p.name,
-          )
-        : prev.following;
-      const storedAck = migrateKeyedStore(data.timelineAck) as Record<string, number>;
-      const mergedAck = mergeTimelineAck(storedAck, prev.timelineAck);
-      const baselined = baselineTimelineAck(timelines, timelineSync, mergedAck);
-      const timelineAck = baselined || mergedAck;
-      const timelineFresh = normalizeTimelineFresh(migrateKeyedStore(data.timelineFresh));
-      if (!previewModeRef.current && ackRecordChanged(timelineAck, storedAck)) {
-        const snapshot = timelineAck;
+      const { nextState, ackToPersist } = mergeLoadedReaderState(prev, data);
+      if (!previewModeRef.current && ackToPersist) {
+        const snapshot = ackToPersist;
         queueMicrotask(() => {
           void storageSet({ timelineAck: snapshot });
         });
       }
-      const keepSupportedMap = <T,>(record: Record<string, T>): Record<string, T> => {
-        const out: Record<string, T> = {};
-        for (const [k, v] of Object.entries(record)) {
-          if (isSupportedPlatform(parseFeedKey(k).platform)) out[k] = v;
-        }
-        return out;
-      };
-      const sanitizedSettings: Settings = {
-        ...settings,
-        ...(settings.homeOrder ? { homeOrder: sanitizeHomeOrder(settings.homeOrder) } : {}),
-      };
-      const nextSelected = fallbackSelectedFeedKey(
-        selectedFeedKey,
-        sources.map((source) => String(source.platform) + ":" + String(source.id)),
-      );
-      return {
-        ...prev,
-        timelines: keepSupportedMap(timelines),
-        timelineSync: keepSupportedMap(timelineSync),
-        timelineAck: keepSupportedMap(timelineAck),
-        timelineFresh: normalizeTimelineFresh(keepSupportedMap(timelineFresh)),
-        timelineError: keepSupportedMap(timelineError),
-        timelinePaging: keepSupportedMap(timelinePaging),
-        settings: sanitizedSettings,
-        selectedFeedKey: nextSelected,
-        selectedUserId,
-        sources,
-        following: following.length ? following : prev.following,
-        account: (data.account as ReaderState["account"]) || prev.account,
-        addPickerTab: fallbackPickerTab(prev.addPickerTab),
-      };
+      return nextState;
     });
   }, []);
 
@@ -545,10 +359,19 @@ export function useReader() {
       await storageSet({ selectedFeedKey: next, selectedUserId });
       if (opts?.skipLoad) return;
       if (next === FEED_ALL) {
+        // 切回聚合流时限额错峰拉取未缓存源（每平台最多 2 个、总计最多 3 个），避免多源并发触发风控
+        const perPlatform = new Map<string, number>();
+        const missingKeys: string[] = [];
         for (const person of feedList) {
-          if (!timelineCacheHit(person.key)) {
-            void sendRuntime({ type: "POPUP_LOAD_USER", ...messageForFeed(person.key) });
-          }
+          if (missingKeys.length >= 3) break;
+          if (timelineCacheHit(person.key)) continue;
+          const count = perPlatform.get(person.platform) || 0;
+          if (count >= 2) continue;
+          perPlatform.set(person.platform, count + 1);
+          missingKeys.push(person.key);
+        }
+        if (missingKeys.length && refreshRunnerRef.current) {
+          void refreshRunnerRef.current({ feedKeys: missingKeys });
         }
         return;
       }
@@ -635,9 +458,17 @@ export function useReader() {
       ).filter((candidate) => isSupportedPlatform(parseFeedKey(candidate).platform));
       if (refreshLockRef.current || state.refreshing) {
         if (keys.length && (opts?.feedKey || opts?.feedKeys)) {
+          const prev = queuedRefreshRef.current;
+          const prevKeys = prev?.feedKeys
+            ? prev.feedKeys
+            : prev?.feedKey && prev.feedKey !== FEED_ALL
+              ? [prev.feedKey]
+              : [];
+          const mergedKeys = [...new Set([...prevKeys, ...keys])];
           queuedRefreshRef.current = {
             ...opts,
-            feedKeys: opts.feedKeys ? [...opts.feedKeys] : undefined,
+            feedKey: undefined,
+            feedKeys: mergedKeys,
           };
         }
         return;
@@ -701,7 +532,7 @@ export function useReader() {
                   type: "POPUP_REFRESH",
                   ...messageForFeed(candidate),
                 });
-                if (response.platformPause) {
+                if (response.platformPause || Number(response.retryAfterMs) > 0) {
                   restrictedPlatforms.add(candidatePlatform);
                   maxRetryAfterMs = Math.max(maxRetryAfterMs, Number(response.retryAfterMs) || 0);
                   break;
@@ -814,24 +645,6 @@ export function useReader() {
       const settings = { ...s.settings, query };
       if (!previewModeRef.current) void storageSet({ settings });
       return { ...s, settings };
-    });
-  }, []);
-
-  useEffect(() => {
-    if (!hasChromeRuntime() || !chrome.tabs?.query) return;
-    // 弹窗里 getCurrent 拿到的是弹窗窗口，侧栏挂不上去。这里记所属浏览器窗口。
-    chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
-      void chrome.runtime.lastError;
-      const windowId = tabs?.[0]?.windowId;
-      if (windowId) browserWindowIdRef.current = windowId;
-    });
-  }, []);
-
-  const requestSidebar = useCallback(() => {
-    const windowId = browserWindowIdRef.current;
-    return sendRuntime({
-      type: "POPUP_OPEN_SIDEBAR",
-      ...(windowId ? { windowId } : {}),
     });
   }, []);
 
@@ -1010,7 +823,6 @@ export function useReader() {
     }
     const response = await sendRuntime({ type: "POPUP_NOTIFY_TEST" });
     if (response.ok) {
-      // 本机 Chrome / Alerts 权限经常已是允许；API 成功只说明扩展侧创建了，横幅仍可能被 Chrome 通知助手吞掉。
       showToast("已创建通知，请看屏幕右上角或通知中心");
       return { ok: true, error: "", needsSettings: false };
     }
@@ -1077,6 +889,7 @@ export function useReader() {
         avatar?: string;
         platform?: string;
       },
+      opts?: { silentToast?: boolean; batch?: boolean },
     ) => {
       const raw = String(input || "").trim();
       if (!raw) return { ok: false as const, error: "EMPTY" };
@@ -1116,7 +929,7 @@ export function useReader() {
           timelinePaging: { ...s.timelinePaging, [key]: { page: 1, done: true } },
           timelineSync: { ...s.timelineSync, [key]: Date.now() },
         }));
-        showToast("演示模式：已添加「" + (source.name || source.id) + "」");
+        if (!opts?.silentToast) showToast("演示模式：已添加「" + (source.name || source.id) + "」");
         return { ok: true as const, source };
       }
 
@@ -1124,6 +937,7 @@ export function useReader() {
         type: "POPUP_ADD_SOURCE",
         input: raw,
         platform: spec.platform,
+        batch: opts?.batch === true,
         hint: hint
           ? {
               id: String(hint.id || spec.id),
@@ -1150,7 +964,7 @@ export function useReader() {
           count: Math.min(1000, nextSources.length),
         });
         void notifyLocalSubscriptionChange("subscribe", source, true);
-        showToast("已添加「" + (source.name || source.id) + "」");
+        if (!opts?.silentToast) showToast("已添加「" + (source.name || source.id) + "」");
         return { ok: true as const, source };
       }
       return {
@@ -1158,19 +972,33 @@ export function useReader() {
         error: String(response.error || response.reason || "ADD_FAILED"),
       };
     },
-    [
-      captureAnalytics,
-      showToast,
-      state.platformSessions.weibo,
-      state.sources.length,
-      state.status,
-    ],
+    [captureAnalytics, showToast],
+  );
+
+  const reorderSources = useCallback(
+    async (fromKey: string, toKey: string) => {
+      if (!fromKey || !toKey || fromKey === toKey) return;
+      const currentSources = sourcesRef.current;
+      const fromIndex = currentSources.findIndex((s) => feedKey(s) === fromKey);
+      const toIndex = currentSources.findIndex((s) => feedKey(s) === toKey);
+      if (fromIndex < 0 || toIndex < 0 || fromIndex === toIndex) return;
+      const next = [...currentSources];
+      const [moved] = next.splice(fromIndex, 1);
+      next.splice(toIndex, 0, moved);
+      sourcesRef.current = next;
+      setState((s) => ({ ...s, sources: next }));
+      if (!previewModeRef.current) {
+        await storageSet({ sources: next });
+      }
+    },
+    [],
   );
 
   const removeSource = useCallback(
     async (key: string) => {
       const currentSources = sourcesRef.current;
-      const removed = currentSources.find((s) => feedKey(s) === key);
+      const removedIndex = currentSources.findIndex((s) => feedKey(s) === key);
+      const removed = removedIndex >= 0 ? currentSources[removedIndex] : undefined;
       const next = currentSources.filter((s) => feedKey(s) !== key);
       sourcesRef.current = next;
       setState((s) => ({ ...s, sources: next }));
@@ -1178,7 +1006,7 @@ export function useReader() {
         await storageSet({ sources: next });
         if (removed) void notifyLocalSubscriptionChange("unsubscribe", removed, false);
       }
-      if (activeFeedKey === key) await selectFeed(FEED_ALL);
+      if (activeFeedKey === key) await selectFeed(FEED_ALL, { skipLoad: true });
       const platform = parseFeedKey(key).platform;
       if (platform === "x" || platform === "xueqiu" || platform === "weibo") {
         captureAnalytics("source_removed", {
@@ -1186,7 +1014,28 @@ export function useReader() {
           count: Math.max(0, next.length),
         });
       }
-      showToast("已移除信息源");
+      if (removed) {
+        const label = removed.name || removed.id;
+        toast(`已移除「${label}」`, {
+          duration: 4500,
+          action: {
+            label: "撤销",
+            onClick: () => {
+              const base = sourcesRef.current.filter((s) => feedKey(s) !== key);
+              const insertAt = Math.min(Math.max(0, removedIndex), base.length);
+              const restored = [...base.slice(0, insertAt), removed, ...base.slice(insertAt)];
+              sourcesRef.current = restored;
+              setState((s) => ({ ...s, sources: restored }));
+              if (!previewModeRef.current) {
+                void storageSet({ sources: restored });
+                void notifyLocalSubscriptionChange("subscribe", removed, true);
+              }
+            },
+          },
+        });
+      } else {
+        showToast("已移除信息源");
+      }
     },
     [activeFeedKey, captureAnalytics, selectFeed, showToast],
   );
@@ -1214,225 +1063,6 @@ export function useReader() {
     },
     [showToast],
   );
-
-
-  type PickerCandidate = { id: string; name?: string; avatar?: string; followers?: number };
-  const asPickerCandidates = (value: unknown): PickerCandidate[] => {
-    if (!Array.isArray(value)) return [];
-    const out: PickerCandidate[] = [];
-    for (const item of value) {
-      if (!item || typeof item !== "object") continue;
-      const rec = item as Record<string, unknown>;
-      const id = String(rec.id || "").trim();
-      if (!id) continue;
-      const next: PickerCandidate = { id };
-      if (typeof rec.name === "string" && rec.name) next.name = rec.name;
-      if (typeof rec.avatar === "string" && rec.avatar) next.avatar = rec.avatar;
-      if (typeof rec.followers === "number") next.followers = rec.followers;
-      out.push(next);
-    }
-    return out;
-  };
-
-  const searchXUsers = useCallback(async (query: string) => {
-    if (previewModeRef.current) {
-      // 演示远端池：含完整推荐基线，便于与本地过滤合并（如 karpathy）
-      const q = String(query || "")
-        .trim()
-        .toLowerCase()
-        .replace(/^@/, "");
-      if (!q) return { ok: true, users: [], error: "" };
-      const pool = [
-        ...X_SUGGESTIONS.map((s) => ({ id: s.id, name: s.name, followers: 0 })),
-        { id: "preview_x", name: "Demo X User", followers: 0 },
-      ];
-      const users = pool.filter(
-        (u) => u.id.toLowerCase().includes(q) || u.name.toLowerCase().includes(q),
-      );
-      return { ok: true, users, error: "" };
-    }
-    const response = await sendRuntime({ type: "POPUP_SEARCH_X_USERS", query });
-    return {
-      ok: response.ok !== false,
-      users: asPickerCandidates(response.users),
-      error: response.error ? String(response.error) : "",
-    };
-  }, []);
-
-  const searchUsers = useCallback(
-    async (platform: "xueqiu" | "weibo", query: string) => {
-      if (!isSupportedPlatform(platform)) {
-        return { ok: false, users: [], error: "UNSUPPORTED_PLATFORM" };
-      }
-      if (previewModeRef.current) return { ok: true, users: [], error: "" };
-      const response = await sendRuntime({ type: "POPUP_SEARCH_USERS", platform, query });
-      return {
-        ok: response.ok !== false,
-        users: asPickerCandidates(response.users),
-        error:
-          String(response.error || "") === "NO_RESULTS"
-            ? ""
-            : response.error
-              ? String(response.error)
-              : "",
-      };
-    },
-    [],
-  );
-
-  const loadXFollowing = useCallback(async (force = false) => {
-    if (previewModeRef.current) return { ok: true, users: [], reason: "preview" };
-    const response = await sendRuntime({ type: "POPUP_X_FOLLOWING", force: !!force });
-    return {
-      ok: response.ok === true,
-      users: asPickerCandidates(response.users),
-      reason: response.reason ? String(response.reason) : "",
-    };
-  }, []);
-
-  const loadWeiboFollowing = useCallback(async (force = false) => {
-    if (previewModeRef.current) {
-      return {
-        ok: true,
-        users: [
-          { id: "20001", name: "演示微博用户甲", avatar: "", followers: 1200 },
-          { id: "20002", name: "演示微博用户乙", avatar: "", followers: 860 },
-        ],
-        reason: "preview",
-      };
-    }
-    const response = await sendRuntime({ type: "POPUP_WEIBO_FOLLOWING", force: !!force });
-    return {
-      ok: response.ok === true,
-      users: asPickerCandidates(response.users),
-      reason: response.reason ? String(response.reason) : "",
-    };
-  }, []);
-
-  const openWindow = useCallback(async () => {
-    if (previewModeRef.current) {
-      showToast("演示模式不支持独立窗口");
-      return;
-    }
-    const response = await sendRuntime({ type: "POPUP_OPEN_WINDOW" });
-    if (response.ok) window.close();
-    else setNotice("独立窗口没有打开成功，可在浏览器窗口里重试。", true);
-  }, [setNotice, showToast]);
-
-  /** 侧栏切回工具栏普通弹窗（popup），不是独立窗口 */
-  const openPopup = useCallback(() => {
-    if (previewModeRef.current) {
-      showToast("演示模式：当前即为弹窗布局");
-      return;
-    }
-    if (detectShellMode() !== "sidebar") {
-      showToast("已在弹窗中");
-      return;
-    }
-
-    // 先在用户手势里打开弹窗（勿先 await，否则可能丢掉 gesture）
-    let openAttempt: Promise<void> | null = null;
-    try {
-      if (hasChromeRuntime() && chrome.action?.openPopup) {
-        openAttempt = Promise.resolve(chrome.action.openPopup()).then(() => undefined);
-      }
-    } catch {
-      openAttempt = null;
-    }
-
-    // 并行关闭侧栏（Chrome 141+）；失败可忽略
-    try {
-      if (hasChromeRuntime() && chrome.windows?.getCurrent) {
-        chrome.windows.getCurrent((win) => {
-          void chrome.runtime.lastError;
-          const windowId = win?.id;
-          const closer = (
-            chrome.sidePanel as
-              | { close?: (opts: { windowId: number }) => Promise<void> }
-              | undefined
-          )?.close;
-          if (windowId && typeof closer === "function") {
-            void closer.call(chrome.sidePanel, { windowId }).catch(() => {});
-          }
-        });
-      }
-    } catch {
-      /* noop */
-    }
-
-    void (async () => {
-      if (openAttempt) {
-        try {
-          await openAttempt;
-          return;
-        } catch {
-          /* 回退到后台 */
-        }
-      }
-      const response = await sendRuntime({ type: "POPUP_OPEN_POPUP" });
-      if (!response.ok) {
-        showToast("请点击工具栏扩展图标打开弹窗");
-      }
-    })();
-  }, [showToast]);
-
-  const switchSurface = useCallback(async () => {
-    if (previewModeRef.current) {
-      showToast("演示模式不支持切换打开形态");
-      return;
-    }
-    const mode = detectShellMode();
-    const next = mode === "sidebar" ? "popup" : "sidebar";
-    const settings: Settings = { ...state.settings, surface: next };
-
-    if (next === "sidebar") {
-      // 点击当帧就发消息，后台同步 open。先 await 查窗口会丢掉用户手势。
-      const opening = requestSidebar();
-      await storageSet({ settings });
-      setState((s) => ({ ...s, settings }));
-      const response = await opening;
-      if (response.ok) {
-        window.close();
-        return;
-      }
-      setNotice("侧栏没有马上打开。请再点一次工具栏上的扩展图标。", true);
-      return;
-    }
-
-    try {
-      if (hasChromeRuntime() && chrome.action?.setPopup) {
-        await chrome.action.setPopup({ popup: "popup.html" });
-      }
-    } catch {
-      /* 后台会按设置再写一次 */
-    }
-    let opened = false;
-    try {
-      if (hasChromeRuntime() && chrome.action?.openPopup) {
-        await chrome.action.openPopup();
-        opened = true;
-      }
-    } catch {
-      opened = false;
-    }
-    await storageSet({ settings });
-    setState((s) => ({ ...s, settings }));
-    if (!opened) showToast("已改为弹窗，点击扩展图标打开");
-  }, [requestSidebar, setNotice, showToast, state.settings]);
-
-  const openSidebar = useCallback(async () => {
-    if (previewModeRef.current) {
-      showToast("演示模式不支持侧栏");
-      return;
-    }
-    if (detectShellMode() === "sidebar") {
-      showToast("已在侧栏中");
-      return;
-    }
-    const response = await requestSidebar();
-    if (response.ok) window.close();
-    else setNotice("侧栏没有打开。请点一次工具栏上的扩展图标。", true);
-  }, [requestSidebar, setNotice, showToast]);
 
   const reloadTab = useCallback(async () => {
     if (previewModeRef.current) {
@@ -1591,16 +1221,7 @@ export function useReader() {
         );
       }
     },
-    [
-      activeFeedKey,
-      feedList,
-      isAllFeed,
-      state.loadingMore,
-      state.refreshing,
-      state.timelinePaging,
-      visiblePosts.length,
-      setNotice,
-    ],
+    [activeFeedKey, feedList, isAllFeed, setNotice],
   );
 
   const openPost = useCallback(
@@ -1682,30 +1303,6 @@ export function useReader() {
     state.settings.readingSize,
   ]);
 
-  // 设置里的形态与当前页面不一致时关掉当前页，保证 popup 与 sidebar 不同时存在
-  useEffect(() => {
-    if (!shellReady || !hasChromeRuntime() || previewModeRef.current) return;
-    const surface = state.settings.surface === "popup" ? "popup" : "sidebar";
-    const mode = detectShellMode();
-    if (mode === "window" || mode === "home") return;
-    if (mode === "popup" && surface === "sidebar") {
-      window.close();
-      return;
-    }
-    if (mode === "sidebar" && surface === "popup") {
-      chrome.windows.getCurrent((win) => {
-        void chrome.runtime.lastError;
-        const windowId = win?.id;
-        const close = (
-          chrome.sidePanel as { close?: (opts: { windowId: number }) => Promise<void> } | undefined
-        )?.close;
-        if (windowId && typeof close === "function") {
-          void close.call(chrome.sidePanel, { windowId }).catch(() => {});
-        }
-      });
-    }
-  }, [shellReady, state.settings.surface]);
-
   // boot
   useEffect(() => {
     const params = new URLSearchParams(location.search);
@@ -1765,6 +1362,8 @@ export function useReader() {
     return () => {
       cancelled = true;
       if (watchTimer.current) window.clearTimeout(watchTimer.current);
+      if (noticeTimer.current) window.clearTimeout(noticeTimer.current);
+      if (storageTimer.current) window.clearTimeout(storageTimer.current);
     };
   }, [applyDemoFixture, applyLoaded, captureAnalytics, probeSessions]);
 
@@ -1810,8 +1409,8 @@ export function useReader() {
                 hasLoginFlag: !!session.hasLoginFlag,
                 hasToken: !!session.hasToken,
               }),
-              x: state.platformSessions.x,
-              weibo: state.platformSessions.weibo,
+              x: platformSessionsRef.current.x,
+              weibo: platformSessionsRef.current.weibo,
             },
             session,
           );
@@ -1879,7 +1478,7 @@ export function useReader() {
         setState((s) => {
           const next: typeof s = {
             ...s,
-            refreshing: message.loadMore ? s.refreshing : false,
+            refreshing: message.loadMore || refreshLockRef.current ? s.refreshing : false,
             // 头像切换时的「正在读取动态…」在结果回来后收掉
             notice: s.notice === "正在读取动态…" ? "" : s.notice,
           };
@@ -1946,7 +1545,6 @@ export function useReader() {
         changes.sources ||
         changes.settings
       ) {
-        // 故意不监听 authorReadAt 变更来驱动 UI
         if (storageTimer.current) window.clearTimeout(storageTimer.current);
         storageTimer.current = window.setTimeout(() => {
           void storageGet(null).then((stored) => {
@@ -1973,7 +1571,7 @@ export function useReader() {
       document.removeEventListener("visibilitychange", onVis);
       window.removeEventListener("focus", onFocus);
     };
-  }, [applyLoaded, applyPlatformSessions, probeSessions, showToast, state.platformSessions.x]);
+  }, [applyLoaded, applyPlatformSessions, probeSessions, setNotice]);
 
   const syncLabel = useMemo(() => {
     if (isAllFeed) {
@@ -2038,7 +1636,6 @@ export function useReader() {
       showToast("演示模式：请在真实扩展中打开雪球登录页");
       return;
     }
-    // 雪球登录入口：打开官网，未登录会进入登录流程
     openTab("https://xueqiu.com/");
   }, [showToast]);
 
@@ -2057,7 +1654,6 @@ export function useReader() {
     }
     openTab("https://weibo.com/login.php");
   }, [showToast]);
-
 
   const previewSimulateFresh = useCallback((count = 2) => {
     if (!previewModeRef.current) return 0;
@@ -2088,11 +1684,7 @@ export function useReader() {
           retweetCount: 0,
           quoted: null,
           mediaUrls:
-            index === 0
-              ? [
-                  "/fixtures/avatar-demo-x.svg",
-                ]
-              : ["/fixtures/avatar-demo-x2.svg"],
+            index === 0 ? ["/fixtures/avatar-demo-x.svg"] : ["/fixtures/avatar-demo-x2.svg"],
         };
       });
       const timelineFresh = { ...s.timelineFresh, [target]: fresh.map((post) => post.id) };
@@ -2135,6 +1727,7 @@ export function useReader() {
     updateReaderPrefs,
     previewNotification,
     addSource,
+    reorderSources,
     removeSource,
     importSources,
     searchXUsers,

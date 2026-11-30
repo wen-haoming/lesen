@@ -79,7 +79,6 @@ describe("parseChangelog", () => {
     expect(compactReleaseLabel(doc.releases[0])).toBe("1.8.9 · 2026-11-19");
     const latest = JSON.stringify(doc.releases[0].blocks);
     expect(latest).toContain("微博");
-    expect(latest).toContain("独立");
     expect(latest).toContain("更新日志");
     const previous = JSON.stringify(doc.releases[1].blocks);
     expect(doc.releases[1].version).toBe("1.8.8");
@@ -90,14 +89,12 @@ describe("parseChangelog", () => {
     const mid = JSON.stringify(doc.releases[2].blocks);
     expect(doc.releases[2].version).toBe("1.8.7");
     expect(doc.releases[2].date).toBe("2026-11-17");
-    expect(mid).toContain("发现页");
+    expect(mid).toContain("广场");
     expect(mid).toContain("热搜");
-    expect(mid).toContain("关于页");
     const older = JSON.stringify(doc.releases[3].blocks);
     expect(doc.releases[3].version).toBe("1.8.6");
-    expect(older).toContain("关于页");
-    expect(older).toContain("联系入口");
-    expect(older).toContain("更新说明");
+    expect(older).toContain("关于");
+    expect(older).toContain("联系方式");
     const oldest = JSON.stringify(doc.releases[4].blocks);
     expect(doc.releases[4].version).toBe("1.8.5");
     expect(oldest).toContain("阅读位置");

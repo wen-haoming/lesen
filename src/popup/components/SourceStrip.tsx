@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useLayoutEffect, useState } from "react";
-import { LayoutList, Plus, RefreshCw, Settings } from "lucide-react";
+import { useCallback, useEffect, useLayoutEffect, useState, type DragEvent, type KeyboardEvent } from "react";
+import { LayoutList, Plus, RefreshCw, Settings, X } from "lucide-react";
 import { AvatarBadge } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import {
@@ -36,6 +36,7 @@ function showSourceDot(
 /**
  * 信息源横排。人一多先把 28px 头像收到 18px；
  * 收到一半仍放不下时，悬停用 HoverCard 展开全部来源。
+ * 支持拖拽头像调整顺序，以及悬停点击右上角 × 或右键快速删除订阅。
  */
 export function SourceStrip({
   feedList,
@@ -48,6 +49,7 @@ export function SourceStrip({
   onSelectAll,
   onSelectFeed,
   onRemoveFeed,
+  onReorderFeed,
   onAdd,
   onRefresh,
   onOpenSettings,
@@ -62,6 +64,7 @@ export function SourceStrip({
   onSelectAll: () => void;
   onSelectFeed: (key: string) => void;
   onRemoveFeed: (key: string) => void;
+  onReorderFeed?: (fromKey: string, toKey: string) => void;
   onAdd: () => void;
   onRefresh?: () => void;
   onOpenSettings?: () => void;
@@ -71,6 +74,8 @@ export function SourceStrip({
     resolveSourceStripLayout(feedList.length, 0),
   );
   const [cardOpen, setCardOpen] = useState(false);
+  const [draggingKey, setDraggingKey] = useState<string | null>(null);
+  const [dragOverKey, setDragOverKey] = useState<string | null>(null);
   const setTrack = useCallback((node: HTMLDivElement | null) => {
     setTrackNode((prev) => (prev === node ? prev : node));
   }, []);
@@ -111,6 +116,33 @@ export function SourceStrip({
   const visible = feedList.slice(range.start, range.end);
   const hiddenCount = layout.overflow ? feedList.length - visible.length : 0;
 
+  const canReorder = Boolean(onReorderFeed && feedList.length > 1);
+  const handleDropOn = useCallback(
+    (targetKey: string, event: DragEvent) => {
+      event.preventDefault();
+      const sourceKey = draggingKey || event.dataTransfer.getData("text/plain");
+      setDraggingKey(null);
+      setDragOverKey(null);
+      if (sourceKey && targetKey && sourceKey !== targetKey) {
+        onReorderFeed?.(sourceKey, targetKey);
+      }
+    },
+    [draggingKey, onReorderFeed],
+  );
+  const handleKeyReorder = useCallback(
+    (key: string, event: KeyboardEvent) => {
+      if (!canReorder || !event.altKey) return;
+      if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+      const idx = feedList.findIndex((item) => item.key === key);
+      if (idx < 0) return;
+      const nextIdx = event.key === "ArrowLeft" ? idx - 1 : idx + 1;
+      if (nextIdx < 0 || nextIdx >= feedList.length) return;
+      event.preventDefault();
+      onReorderFeed?.(key, feedList[nextIdx].key);
+    },
+    [canReorder, feedList, onReorderFeed],
+  );
+
   const track = (
     <div
       ref={setTrack}
@@ -126,6 +158,30 @@ export function SourceStrip({
           refreshing={refreshing}
           showDot={showSourceDot(person, timelines, timelineAck)}
           withTooltip
+          draggable={canReorder}
+          anyDragging={draggingKey !== null}
+          dragging={draggingKey === person.key}
+          dragOver={dragOverKey === person.key && draggingKey !== person.key}
+          onDragStart={(event) => {
+            setDraggingKey(person.key);
+            event.dataTransfer.effectAllowed = "move";
+            event.dataTransfer.setData("text/plain", person.key);
+          }}
+          onDragOver={(event) => {
+            if (!canReorder) return;
+            event.preventDefault();
+            event.dataTransfer.dropEffect = "move";
+            if (dragOverKey !== person.key) setDragOverKey(person.key);
+          }}
+          onDragLeave={() => {
+            if (dragOverKey === person.key) setDragOverKey(null);
+          }}
+          onDrop={(event) => handleDropOn(person.key, event)}
+          onDragEnd={() => {
+            setDraggingKey(null);
+            setDragOverKey(null);
+          }}
+          onKeyDown={(event) => handleKeyReorder(person.key, event)}
           onSelect={onSelectFeed}
           onRemove={onRemoveFeed}
         />
@@ -133,7 +189,9 @@ export function SourceStrip({
       {layout.overflow ? (
         <HoverCard
           open={cardOpen}
-          onOpenChange={setCardOpen}
+          onOpenChange={(next) => {
+            if (!draggingKey) setCardOpen(next);
+          }}
           openDelay={80}
           closeDelay={200}
         >
@@ -142,7 +200,7 @@ export function SourceStrip({
               type="button"
               onClick={() => setCardOpen((v) => !v)}
               aria-label={`展开全部 ${feedList.length} 个信息源`}
-              className="inline-flex shrink-0 cursor-pointer items-center justify-center rounded-full bg-foreground/[0.06] font-semibold tracking-tight text-muted-foreground transition-colors hover:bg-foreground/[0.11] hover:text-foreground focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+              className="inline-flex shrink-0 cursor-pointer items-center justify-center rounded-full bg-foreground/[0.06] font-semibold tracking-tight text-muted-foreground transition-[color,background-color,transform] duration-[150ms] ease-[var(--ease-out)] hover:bg-foreground/[0.11] hover:text-foreground active:scale-[0.95] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
               style={{ width: layout.chipWidth, height: layout.size, fontSize: 9 }}
             >
               {"+" + hiddenCount}
@@ -162,6 +220,28 @@ export function SourceStrip({
               refreshing={refreshing}
               timelines={timelines}
               timelineAck={timelineAck}
+              canReorder={canReorder}
+              draggingKey={draggingKey}
+              dragOverKey={dragOverKey}
+              onDragStart={(key, event) => {
+                setDraggingKey(key);
+                event.dataTransfer.effectAllowed = "move";
+                event.dataTransfer.setData("text/plain", key);
+              }}
+              onDragOver={(key, event) => {
+                if (!canReorder) return;
+                event.preventDefault();
+                event.dataTransfer.dropEffect = "move";
+                if (dragOverKey !== key) setDragOverKey(key);
+              }}
+              onDragLeave={(key) => {
+                if (dragOverKey === key) setDragOverKey(null);
+              }}
+              onDrop={handleDropOn}
+              onDragEnd={() => {
+                setDraggingKey(null);
+                setDragOverKey(null);
+              }}
               onSelect={(key) => {
                 onSelectFeed(key);
                 setCardOpen(false);
@@ -318,6 +398,14 @@ function AllSourcesCard({
   refreshing,
   timelines,
   timelineAck,
+  canReorder,
+  draggingKey,
+  dragOverKey,
+  onDragStart,
+  onDragOver,
+  onDragLeave,
+  onDrop,
+  onDragEnd,
   onSelect,
   onRemove,
 }: {
@@ -327,13 +415,28 @@ function AllSourcesCard({
   refreshing: boolean;
   timelines: Record<string, unknown[]>;
   timelineAck: Record<string, number>;
+  canReorder: boolean;
+  draggingKey: string | null;
+  dragOverKey: string | null;
+  onDragStart: (key: string, event: DragEvent) => void;
+  onDragOver: (key: string, event: DragEvent) => void;
+  onDragLeave: (key: string) => void;
+  onDrop: (key: string, event: DragEvent) => void;
+  onDragEnd: () => void;
   onSelect: (key: string) => void;
   onRemove: (key: string) => void;
 }) {
   return (
     <div className="flex flex-col">
       <div className="flex items-center justify-between px-3 pb-1.5 pt-2.5">
-        <p className="text-[12px] font-medium tracking-[0.01em] text-foreground">全部信息源</p>
+        <p className="text-[12px] font-medium tracking-[0.01em] text-foreground">
+          全部信息源
+          {canReorder ? (
+            <span className="ml-1.5 text-[10px] font-normal text-muted-foreground">
+              拖动可排序
+            </span>
+          ) : null}
+        </p>
         <p className="tnum text-[11px] text-muted-foreground">{feedList.length}</p>
       </div>
       <div className="px-1.5 pb-2">
@@ -351,48 +454,79 @@ function AllSourcesCard({
             const active = !isAllFeed && person.key === activeFeedKey;
             const name = person.name || person.id;
             const label = name + " · " + platformShort(person.platform);
+            const dragging = draggingKey === person.key;
+            const dragOver = dragOverKey === person.key && draggingKey !== person.key;
             return (
-              <button
+              <div
                 key={person.key}
-                type="button"
-                aria-label={label}
-                aria-current={active ? "true" : undefined}
-                disabled={refreshing}
+                draggable={canReorder && !refreshing}
+                onDragStart={(event) => onDragStart(person.key, event)}
+                onDragOver={(event) => onDragOver(person.key, event)}
+                onDragLeave={() => onDragLeave(person.key)}
+                onDrop={(event) => onDrop(person.key, event)}
+                onDragEnd={onDragEnd}
                 className={cn(
-                  "flex h-full min-w-0 snap-start flex-col items-center gap-0.5 rounded-[10px] px-1 py-1.5 text-muted-foreground",
-                  "hover:bg-accent hover:text-accent-foreground",
-                  "focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
-                  "disabled:pointer-events-none disabled:opacity-35",
-                  active && "text-foreground",
+                  "group/card relative h-full min-w-0 snap-start rounded-[10px] transition-[opacity,transform] duration-[150ms] ease-[var(--ease-out)]",
+                  canReorder && "cursor-grab active:cursor-grabbing",
+                  dragging && "scale-95 opacity-45",
+                  dragOver && "ring-2 ring-primary/70",
                 )}
-                onClick={() => onSelect(person.key)}
-                onContextMenu={(event) => {
-                  if (!person.pinned) return;
-                  event.preventDefault();
-                  onRemove(person.key);
-                }}
               >
-                <span className="rail-avatar relative size-9" data-active={active ? "true" : "false"}>
-                  <Avatar
-                    name={name}
-                    avatar={person.avatar}
-                    platform={person.platform}
-                    className="size-full"
-                  />
-                  {showSourceDot(person, timelines, timelineAck) ? (
-                    <AvatarBadge className="size-2 bg-primary ring-2 ring-background" aria-hidden="true" />
-                  ) : null}
-                </span>
-                <span
-                  className="block h-3 w-full truncate text-center text-[10px] font-medium leading-3 text-foreground/90"
-                  title={name}
+                <button
+                  type="button"
+                  aria-label={label}
+                  aria-current={active ? "true" : undefined}
+                  disabled={refreshing}
+                  className={cn(
+                    "flex size-full min-w-0 flex-col items-center gap-0.5 rounded-[10px] px-1 py-1.5 text-muted-foreground transition-colors",
+                    "hover:bg-accent hover:text-accent-foreground",
+                    "focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
+                    "disabled:pointer-events-none disabled:opacity-35",
+                    active && "text-foreground",
+                  )}
+                  onClick={() => onSelect(person.key)}
+                  onContextMenu={(event) => {
+                    if (!person.pinned) return;
+                    event.preventDefault();
+                    onRemove(person.key);
+                  }}
                 >
-                  {name}
-                </span>
-                <span className="block h-3 text-[9px] leading-3 tracking-[0.04em] text-muted-foreground/70">
-                  {platformShort(person.platform)}
-                </span>
-              </button>
+                  <span className="rail-avatar relative size-9" data-active={active ? "true" : "false"}>
+                    <Avatar
+                      name={name}
+                      avatar={person.avatar}
+                      platform={person.platform}
+                      className="size-full"
+                    />
+                    {showSourceDot(person, timelines, timelineAck) ? (
+                      <AvatarBadge className="size-2 bg-primary ring-2 ring-background" aria-hidden="true" />
+                    ) : null}
+                  </span>
+                  <span
+                    className="block h-3 w-full truncate text-center text-[10px] font-medium leading-3 text-foreground/90"
+                    title={name}
+                  >
+                    {name}
+                  </span>
+                  <span className="block h-3 text-[9px] leading-3 tracking-[0.04em] text-muted-foreground/70">
+                    {platformShort(person.platform)}
+                  </span>
+                </button>
+                {person.pinned && !refreshing && !draggingKey ? (
+                  <button
+                    type="button"
+                    aria-label={`移除订阅 ${name}`}
+                    title={`移除 ${name}`}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      onRemove(person.key);
+                    }}
+                    className="pointer-events-none absolute top-0.5 right-0.5 z-10 grid size-4 place-items-center rounded-full bg-foreground/80 text-background opacity-0 transition-[opacity,background-color,transform] duration-[140ms] ease-[var(--ease-out)] hover:bg-destructive hover:text-destructive-foreground active:scale-90 group-hover/card:pointer-events-auto group-hover/card:opacity-100 group-focus-within/card:pointer-events-auto group-focus-within/card:opacity-100"
+                  >
+                    <X className="size-2.5" strokeWidth={2.5} />
+                  </button>
+                ) : null}
+              </div>
             );
           })}
         </div>
@@ -408,6 +542,16 @@ function SourceAvatarButton({
   refreshing,
   showDot,
   withTooltip,
+  draggable,
+  anyDragging,
+  dragging,
+  dragOver,
+  onDragStart,
+  onDragOver,
+  onDragLeave,
+  onDrop,
+  onDragEnd,
+  onKeyDown,
   onSelect,
   onRemove,
 }: {
@@ -417,56 +561,96 @@ function SourceAvatarButton({
   refreshing: boolean;
   showDot: boolean;
   withTooltip: boolean;
+  draggable?: boolean;
+  anyDragging?: boolean;
+  dragging?: boolean;
+  dragOver?: boolean;
+  onDragStart?: (event: DragEvent) => void;
+  onDragOver?: (event: DragEvent) => void;
+  onDragLeave?: () => void;
+  onDrop?: (event: DragEvent) => void;
+  onDragEnd?: () => void;
+  onKeyDown?: (event: KeyboardEvent) => void;
   onSelect: (key: string) => void;
   onRemove: (key: string) => void;
 }) {
   const name = person.name || person.id;
   const label = name + " · " + platformShort(person.platform);
   const button = (
-    <Button
-      type="button"
-      variant="ghost"
-      size="icon"
-      role="tab"
-      aria-selected={active}
-      aria-label={label}
-      data-active={active ? "true" : "false"}
-      disabled={refreshing}
-      style={{ width: size, height: size }}
+    <div
+      draggable={Boolean(draggable && !refreshing)}
+      onDragStart={onDragStart}
+      onDragOver={onDragOver}
+      onDragLeave={onDragLeave}
+      onDrop={onDrop}
+      onDragEnd={onDragEnd}
       className={cn(
-        "rail-avatar relative shrink-0 rounded-full p-0",
-        "disabled:pointer-events-none disabled:opacity-35",
-        active ? "" : "opacity-90 hover:opacity-100",
-        size <= 20 && "[&_[data-slot=avatar-fallback]]:text-[8px]",
-        size > 20 && size <= 28 && "[&_[data-slot=avatar-fallback]]:text-[10px]",
+        "group/avatar relative shrink-0 rounded-full transition-transform duration-[150ms] ease-[var(--ease-out)]",
+        draggable && !refreshing && "cursor-grab active:cursor-grabbing",
+        dragging && "scale-90 opacity-45",
+        dragOver && "ring-2 ring-primary ring-offset-1 ring-offset-background",
       )}
-      onClick={() => onSelect(person.key)}
-      onContextMenu={(event) => {
-        if (!person.pinned) return;
-        event.preventDefault();
-        onRemove(person.key);
-      }}
     >
-      <Avatar name={name} avatar={person.avatar} platform={person.platform} />
-      {showDot ? (
-        <AvatarBadge
-          className={cn(
-            "bg-primary ring-background",
-            size <= 22 ? "size-1.5 ring-1" : "size-2 ring-2",
-          )}
-          aria-hidden="true"
-        />
+      <Button
+        type="button"
+        variant="ghost"
+        size="icon"
+        role="tab"
+        aria-selected={active}
+        aria-label={label}
+        data-active={active ? "true" : "false"}
+        disabled={refreshing}
+        style={{ width: size, height: size }}
+        className={cn(
+          "rail-avatar relative shrink-0 rounded-full p-0",
+          "disabled:pointer-events-none disabled:opacity-35",
+          active ? "" : "opacity-90 hover:opacity-100",
+          size <= 20 && "[&_[data-slot=avatar-fallback]]:text-[8px]",
+          size > 20 && size <= 28 && "[&_[data-slot=avatar-fallback]]:text-[10px]",
+        )}
+        onClick={() => onSelect(person.key)}
+        onKeyDown={onKeyDown}
+        onContextMenu={(event) => {
+          if (!person.pinned) return;
+          event.preventDefault();
+          onRemove(person.key);
+        }}
+      >
+        <Avatar name={name} avatar={person.avatar} platform={person.platform} />
+        {showDot ? (
+          <AvatarBadge
+            className={cn(
+              "bg-primary ring-background",
+              size <= 22 ? "size-1.5 ring-1" : "size-2 ring-2",
+            )}
+            aria-hidden="true"
+          />
+        ) : null}
+      </Button>
+      {person.pinned && !refreshing && !anyDragging && size > 22 ? (
+        <button
+          type="button"
+          aria-label={`移除订阅 ${name}`}
+          title={`移除 ${name}`}
+          onClick={(event) => {
+            event.stopPropagation();
+            onRemove(person.key);
+          }}
+          className="pointer-events-none absolute -top-1 -right-1 z-10 grid size-3.5 place-items-center rounded-full bg-foreground/85 text-background opacity-0 transition-[opacity,background-color,transform] duration-[140ms] ease-[var(--ease-out)] hover:bg-destructive hover:text-destructive-foreground active:scale-90 group-hover/avatar:pointer-events-auto group-hover/avatar:opacity-100 group-focus-within/avatar:pointer-events-auto group-focus-within/avatar:opacity-100"
+        >
+          <X className="size-2.5" strokeWidth={2.5} />
+        </button>
       ) : null}
-    </Button>
+    </div>
   );
 
   if (!withTooltip) return button;
 
   return (
-    <Tooltip>
+    <Tooltip open={anyDragging ? false : undefined}>
       <TooltipTrigger asChild>{button}</TooltipTrigger>
       <TooltipContent side="top" sideOffset={8}>
-        {label}
+        {draggable ? `${label} · 拖动排序` : label}
       </TooltipContent>
     </Tooltip>
   );

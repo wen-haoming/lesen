@@ -29,7 +29,11 @@ import {
   OWLIVO_CONTACT_URL,
   OWLIVO_PRIVACY_URL,
 } from "@/lib/product-contact";
+import changelogMarkdown from "../../../CHANGELOG.md?raw";
+import { parseChangelog } from "@/lib/changelog";
 import { PRODUCT_DISPLAY_NAME } from "@/lib/product-brand";
+
+const recentReleases = parseChangelog(changelogMarkdown).releases.slice(0, 3);
 
 /** 分段开关采用凹槽底轨 + 浮起卡片胶囊，不用大块饱和主题色涂满按钮。 */
 const segmentedTrackClass = "grid gap-1 rounded-[9px] border border-border/70 bg-muted p-[3px]";
@@ -40,12 +44,12 @@ const segmentedItemActiveClass =
 
 const SETTINGS_SECTIONS = [
   { id: "appearance", label: "外观" },
-  { id: "account", label: "账号与同步" },
-  { id: "data", label: "备份与隐私" },
+  { id: "general", label: "通用" },
+  { id: "account", label: "账号与数据" },
   { id: "about", label: "关于" },
 ] as const;
 
-type SettingsSection = (typeof SETTINGS_SECTIONS)[number]["id"];
+export type SettingsSection = (typeof SETTINGS_SECTIONS)[number]["id"];
 
 export function SettingsDialog({
   open,
@@ -178,24 +182,6 @@ export function SettingsDialog({
             aria-labelledby="settings-tab-appearance"
             hidden={section !== "appearance"}
           >
-            {onOpenHome ? (
-              <div className="mb-3 flex items-center justify-between gap-3 rounded-[10px] border border-border/70 bg-muted/30 px-3 py-2">
-                <div className="min-w-0 flex-1">
-                  <p className="text-[11px] font-semibold text-foreground">多列首页</p>
-                  <p className="mt-0.5 text-[10px] leading-[1.45] text-muted-foreground">
-                    在新标签页按雪球、X、微博分列浏览已订阅作者的动态。
-                  </p>
-                </div>
-                <Button
-                  type="button"
-                  variant="outline"
-                  className="h-7 shrink-0 rounded-[7px] px-2.5 text-[11px]"
-                  onClick={onOpenHome}
-                >
-                  打开首页
-                </Button>
-              </div>
-            ) : null}
             <fieldset className="mb-3 min-w-0 border-0 p-0">
               <legend className="mb-1.5 text-[11px] font-semibold text-foreground">阅读配色</legend>
               <div className="grid grid-cols-3 gap-1.5" role="radiogroup" aria-label="主题风格">
@@ -391,6 +377,14 @@ export function SettingsDialog({
               </div>
             </fieldset>
 
+          </div>
+
+          <div
+            id="settings-panel-general"
+            role="tabpanel"
+            aria-labelledby="settings-tab-general"
+            hidden={section !== "general"}
+          >
             <fieldset className="mb-3 min-w-0 border-0 p-0">
               <legend className="mb-1.5 text-[11px] font-semibold text-foreground">打开形态</legend>
               <div
@@ -423,11 +417,11 @@ export function SettingsDialog({
                 })}
               </div>
               <p className="mt-1.5 text-[10.5px] leading-[1.4] text-muted-foreground">
-                只保留一种。点击扩展图标打开，再点一次收起。
+                点击扩展图标打开或收起，仅保留一种形态。
               </p>
             </fieldset>
 
-            <fieldset className="mb-1 min-w-0 border-0 p-0">
+            <fieldset className="mb-3 min-w-0 border-0 p-0">
               <legend className="mb-1.5 text-[11px] font-semibold text-foreground">阅读辅助</legend>
               <label className="flex items-start gap-2 rounded-[10px] border border-border bg-background/50 p-2.5 text-[11px] leading-[1.5]">
                 <input
@@ -439,6 +433,25 @@ export function SettingsDialog({
                 <span>自动将英文帖子翻译为中文（可单条切换原文）。</span>
               </label>
             </fieldset>
+
+            {onOpenHome ? (
+              <div className="flex items-center justify-between gap-3 rounded-[10px] border border-border/70 bg-muted/30 px-3 py-2">
+                <div className="min-w-0 flex-1">
+                  <p className="text-[11px] font-semibold text-foreground">多列首页</p>
+                  <p className="mt-0.5 text-[10px] leading-[1.45] text-muted-foreground">
+                    在新标签页并排浏览雪球、X 与微博动态。
+                  </p>
+                </div>
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="h-7 shrink-0 rounded-[7px] px-2.5 text-[11px]"
+                  onClick={onOpenHome}
+                >
+                  打开
+                </Button>
+              </div>
+            ) : null}
           </div>
 
           <div
@@ -455,14 +468,7 @@ export function SettingsDialog({
                 }
               }}
             />
-          </div>
-
-          <div
-            id="settings-panel-data"
-            role="tabpanel"
-            aria-labelledby="settings-tab-data"
-            hidden={section !== "data"}
-          >
+            <div className="my-3.5 h-px bg-border/70" role="separator" />
             <fieldset className="mb-3 min-w-0 border-0 p-0">
               <legend className="mb-1.5 text-[11px] font-semibold text-foreground">
                 本机订阅备份
@@ -540,8 +546,7 @@ export function SettingsDialog({
                 }}
               />
               <p className="mt-1.5 text-[10.5px] leading-[1.4] text-muted-foreground">
-                导出的是本机订阅列表 JSON，不含
-                Cookie、帖子缓存或页面令牌。重装后可再导入该文件。这与云端账号同步不是同一件事，不能当作已验收的云端重装恢复。
+                导出的是本机订阅列表 JSON，不含 Cookie、帖子缓存或登录凭证，重装后可随时导入恢复。
               </p>
               {backupNote ? (
                 <p
@@ -598,43 +603,79 @@ export function SettingsDialog({
             aria-labelledby="settings-tab-about"
             hidden={section !== "about"}
           >
-            <div className="mb-3 rounded-[10px] border border-border/70 bg-muted/30 px-3 py-2.5">
-              <p className="text-[11px] font-semibold text-foreground">联系方式</p>
-              <p className="mt-1 text-[10.5px] leading-[1.55] text-muted-foreground">
-                电子邮件
-              </p>
-              <a
-                className="mt-0.5 inline-block text-[11px] font-medium text-foreground underline underline-offset-2"
-                href={OWLIVO_CONTACT_URL}
-              >
-                {OWLIVO_CONTACT_LABEL}
-              </a>
-            </div>
-            <fieldset className="mb-1 min-w-0 border-0 p-0">
-              <legend className="mb-1.5 text-[11px] font-semibold text-foreground">文档</legend>
-              <ul className="flex flex-col gap-1.5 text-[11px] leading-[1.5]">
-                <li>
+            <div className="mb-3 flex items-center justify-between gap-3 rounded-[10px] border border-border/70 bg-muted/30 px-3 py-2.5">
+              <div className="min-w-0">
+                <div className="flex items-center gap-2">
+                  <p className="text-[12px] font-semibold text-foreground">{PRODUCT_DISPLAY_NAME}</p>
+                  {recentReleases[0] ? (
+                    <span className="rounded-full bg-primary/10 px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-primary">
+                      v{recentReleases[0].version}
+                    </span>
+                  ) : null}
+                </div>
+                <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[10.5px] text-muted-foreground">
                   <a
-                    className="font-medium text-foreground underline underline-offset-2"
-                    href="/changelog.html"
-                    target="_blank"
-                    rel="noopener"
+                    className="hover:text-foreground hover:underline underline-offset-2"
+                    href={OWLIVO_CONTACT_URL}
                   >
-                    查看更新日志
+                    {OWLIVO_CONTACT_LABEL}
                   </a>
-                </li>
-                <li>
-                  <span className="block text-[10.5px] text-muted-foreground">隐私政策</span>
                   <a
-                    className="break-all underline underline-offset-2"
+                    className="hover:text-foreground hover:underline underline-offset-2"
                     href={OWLIVO_PRIVACY_URL}
                     target="_blank"
                     rel="noreferrer"
                   >
-                    {OWLIVO_PRIVACY_URL}
+                    隐私政策
                   </a>
-                </li>
-              </ul>
+                </div>
+              </div>
+            </div>
+
+            <fieldset className="mb-1 min-w-0 border-0 p-0">
+              <div className="mb-2 flex items-center justify-between">
+                <legend className="text-[11px] font-semibold text-foreground">最近更新</legend>
+                <a
+                  className="text-[10.5px] font-medium text-primary hover:underline underline-offset-2"
+                  href="/changelog.html"
+                  target="_blank"
+                  rel="noopener"
+                >
+                  完整日志 ↗
+                </a>
+              </div>
+              <div className="space-y-2.5">
+                {recentReleases.map((release, idx) => (
+                  <div
+                    key={`${release.version}-${idx}`}
+                    className="rounded-[10px] border border-border/65 bg-background/60 px-3 py-2"
+                  >
+                    <div className="mb-1.5 flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-semibold tabular-nums text-foreground">
+                        v{release.version}
+                      </span>
+                      {release.date ? (
+                        <time className="text-[10px] tabular-nums text-muted-foreground">
+                          {release.date}
+                        </time>
+                      ) : null}
+                    </div>
+                    <ul className="space-y-1 text-[10.5px] leading-[1.55] text-muted-foreground">
+                      {release.blocks
+                        .flatMap((block) => (block.type === "list" ? block.items : [block.text]))
+                        .map((line, lineIdx) => (
+                          <li key={lineIdx} className="flex items-start gap-1.5">
+                            <span
+                              className="mt-[6px] size-1 shrink-0 rounded-full bg-primary/55"
+                              aria-hidden="true"
+                            />
+                            <span>{line}</span>
+                          </li>
+                        ))}
+                    </ul>
+                  </div>
+                ))}
+              </div>
             </fieldset>
           </div>
         </div>

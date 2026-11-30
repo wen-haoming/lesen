@@ -1,18 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Toaster } from "@/components/ui/sonner";
-import { FEED_ALL } from "@/lib/config";
+import { FEED_ALL, feedKey, parseFeedKey } from "@/lib/config";
 import { mergeAppearance, resolveColorScheme } from "@/lib/appearance";
 import { useOwlivoAccount } from "@/hooks/useOwlivoAccount";
 import { useReader } from "@/hooks/useReader";
+import { useSubscriptionBackup } from "@/hooks/useSubscriptionBackup";
 import type { SharedReader } from "./ReaderApp";
-import {
-  createSubscriptionBackup,
-  formatSubscriptionShareText,
-  parseSubscriptionBackup,
-} from "@/lib/subscription-backup";
 import { cn } from "@/lib/utils";
+import { AddSourceDialog, type PickerPlatform } from "./components/AddSourceDialog";
 import { HomeBoard } from "./components/HomeBoard";
-import { SettingsDialog } from "./components/SettingsDialog";
+import { SettingsDialog, type SettingsSection } from "./components/SettingsDialog";
 import { ReaderHeader, initialReaderMode, type ReaderMode } from "./components/ReaderHeader";
 import { SquareBoard } from "./components/SquareBoard";
 
@@ -23,14 +20,13 @@ export function HomeApp() {
 
 export function SharedHomeApp({ reader }: { reader: SharedReader }) {
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [settingsSection, setSettingsSection] = useState<"appearance" | "account" | "data">(
-    "appearance",
-  );
+  const [settingsSection, setSettingsSection] = useState<SettingsSection>("appearance");
+  const [addOpen, setAddOpen] = useState(false);
   const [readerMode, setReaderMode] = useState<ReaderMode>(initialReaderMode);
   const [syncHomeScroll, setSyncHomeScroll] = useState(false);
   const [squareRefreshing, setSquareRefreshing] = useState(false);
   const owlivoAuth = useOwlivoAccount(!reader.state.previewMode);
-  const homeRefreshSignatureRef = useRef("");
+  const homeInitialRefreshDoneRef = useRef(false);
 
   useEffect(() => {
     const onBusy = (event: Event) => {
@@ -42,74 +38,81 @@ export function SharedHomeApp({ reader }: { reader: SharedReader }) {
   }, []);
 
   useEffect(() => {
-    if (reader.state.previewMode || !reader.feedList.length) return;
-    const sessionSignature = [
-      reader.state.platformSessions.xueqiu,
-      reader.state.platformSessions.x,
-      reader.state.platformSessions.weibo,
-    ].join("|");
-    const signature = `${reader.feedList.map((source) => source.key).join(",")}|${sessionSignature}`;
-    if (homeRefreshSignatureRef.current === signature) return;
-    homeRefreshSignatureRef.current = signature;
-    void reader.refresh({ maxAgeMs: 2 * 60 * 1000, feedKey: FEED_ALL });
-  }, [
-    reader.feedList,
-    reader.refresh,
-    reader.state.platformSessions,
-    reader.state.previewMode,
-  ]);
-
-  const exportSubscriptions = useCallback(() => {
-    try {
-      const backup = createSubscriptionBackup(reader.state.sources);
-      const blob = new Blob([JSON.stringify(backup, null, 2) + "\n"], { type: "application/json" });
-      const url = URL.createObjectURL(blob);
-      const anchor = document.createElement("a");
-      anchor.href = url;
-      anchor.download = `lesen-subscriptions-${new Date().toISOString().slice(0, 10)}.json`;
-      document.body.appendChild(anchor);
-      anchor.click();
-      anchor.remove();
-      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-      return { ok: true as const, count: backup.sources.length };
-    } catch {
-      return { ok: false as const, count: 0, error: "无法生成订阅备份文件" };
+    if (reader.state.previewMode || !reader.feedList.length || homeInitialRefreshDoneRef.current) {
+      return;
     }
-  }, [reader.state.sources]);
+    homeInitialRefreshDoneRef.current = true;
+    void reader.refresh({ maxAgeMs: 2 * 60 * 1000, feedKey: FEED_ALL });
+  }, [reader.feedList.length, reader.refresh, reader.state.previewMode]);
 
-  const importSubscriptions = useCallback(
-    async (file: File) => {
-      if (file.size > 1024 * 1024) {
-        return { ok: false as const, added: 0, total: 0, error: "备份文件不能超过 1 MB" };
+  const adoptSource = useCallback(
+    async (
+      candidate: { platform: PickerPlatform; id: string; name?: string; avatar?: string },
+      opts?: { deferRefresh?: boolean; silentToast?: boolean; batch?: boolean },
+    ) => {
+      const input =
+        candidate.platform === "x"
+          ? "@" + candidate.id
+          : candidate.platform === "weibo"
+            ? "https://weibo.com/u/" + candidate.id
+            : String(candidate.id);
+      const result = await reader.addSource(
+        input,
+        {
+          id: String(candidate.id),
+          name: candidate.name,
+          avatar: candidate.avatar,
+          platform: candidate.platform,
+        },
+        { silentToast: opts?.silentToast, batch: opts?.batch },
+      );
+      if (result.ok && result.source && !opts?.deferRefresh) {
+        void reader.refresh({ maxAgeMs: 2 * 60 * 1000, feedKey: feedKey(result.source) });
       }
-      try {
-        const backup = parseSubscriptionBackup(await file.text());
-        const result = await reader.importSources(backup.sources);
-        return { ...result, imported: backup.sources.length };
-      } catch (error) {
-        return {
-          ok: false as const,
-          added: 0,
-          total: reader.state.sources.length,
-          error: error instanceof Error ? error.message : "无法读取订阅备份",
-        };
-      }
+      return result;
     },
-    [reader.importSources, reader.state.sources.length],
+    [reader.addSource, reader.refresh],
+  );
+  const handleBatchAdopted = useCallback(
+    (addedKeys: string[]) => {
+      if (!addedKeys.length) return;
+      const perPlatform = new Map<string, number>();
+      const initialKeys: string[] = [];
+      for (const key of addedKeys) {
+        if (initialKeys.length >= 3) break;
+        const platform = parseFeedKey(key).platform;
+        const count = perPlatform.get(platform) || 0;
+        if (count >= 2) continue;
+        perPlatform.set(platform, count + 1);
+        initialKeys.push(key);
+      }
+      if (initialKeys.length) {
+        void reader.refresh({ maxAgeMs: 2 * 60 * 1000, feedKeys: initialKeys });
+      }
+      reader.showToast(
+        addedKeys.length > initialKeys.length
+          ? `已添加 ${addedKeys.length} 个信息源；为避免风控已先拉取前 ${initialKeys.length} 个，其余可按需刷新`
+          : `已添加 ${addedKeys.length} 个信息源，正在逐个读取动态`,
+      );
+    },
+    [reader.refresh, reader.showToast],
+  );
+  const refreshPickerPlatform = useCallback(
+    (platform: PickerPlatform) => {
+      if (platform === "xueqiu") {
+        void reader.retryAccount();
+        void reader.probeSessions(true);
+        return;
+      }
+      void reader.probeSessions(true, { refreshXueqiuAccount: false });
+    },
+    [reader.probeSessions, reader.retryAccount],
   );
 
-  const copyShareText = useCallback(async () => {
-    const text = formatSubscriptionShareText(reader.state.sources);
-    if (!text) {
-      return { ok: false as const, count: 0, error: "当前还没有可分享的订阅" };
-    }
-    try {
-      await navigator.clipboard.writeText(text);
-      return { ok: true as const, count: reader.state.sources.length };
-    } catch {
-      return { ok: false as const, count: 0, error: "无法写入剪贴板，请手动导出订阅文件" };
-    }
-  }, [reader.state.sources]);
+  const { exportSubscriptions, importSubscriptions, copyShareText } = useSubscriptionBackup(
+    reader.state.sources,
+    reader.importSources,
+  );
 
   const toastTheme = resolveColorScheme(mergeAppearance(reader.state.settings).colorScheme);
   return (
@@ -128,6 +131,14 @@ export function SharedHomeApp({ reader }: { reader: SharedReader }) {
           setSettingsSection("account");
           setSettingsOpen(true);
         }}
+        onAddSource={
+          readerMode === "subscriptions"
+            ? () => {
+                setAddOpen(true);
+                void reader.probeSessions(true);
+              }
+            : undefined
+        }
         onRefresh={
           readerMode === "subscriptions"
             ? () => void reader.refresh({ feedKey: FEED_ALL })
@@ -170,6 +181,34 @@ export function SharedHomeApp({ reader }: { reader: SharedReader }) {
         onImportSubscriptions={importSubscriptions}
         onCopyShareText={copyShareText}
         initialSection={settingsSection}
+      />
+      <AddSourceDialog
+        open={addOpen}
+        onOpenChange={(open) => {
+          setAddOpen(open);
+          if (open) void reader.probeSessions(true);
+        }}
+        sources={reader.state.sources}
+        following={reader.state.following}
+        status={reader.state.status}
+        platformSessions={reader.state.platformSessions}
+        initialTab={reader.state.addPickerTab}
+        onAdopt={adoptSource}
+        onBatchComplete={handleBatchAdopted}
+        onRemoveSubscribed={(key) => reader.removeSource(key)}
+        onSearchX={reader.searchXUsers}
+        onSearchUsers={reader.searchUsers}
+        onLoadXFollowing={reader.loadXFollowing}
+        onLoadWeiboFollowing={reader.loadWeiboFollowing}
+        onLoginXueqiu={reader.openXueqiuLogin}
+        onLoginX={reader.openXLogin}
+        onLoginWeibo={reader.openWeiboLogin}
+        onRetry={() => {
+          void reader.retryAccount();
+          void reader.probeSessions(true);
+        }}
+        onRefreshPlatform={refreshPickerPlatform}
+        onSelectSubscribed={() => setAddOpen(false)}
       />
     </div>
   );

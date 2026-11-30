@@ -20,6 +20,10 @@ import { sanitizeFeedPost } from "@/lib/sanitize";
 import { postsFromFxTwitter } from "@/lib/fxtwitter-posts";
 import { SQUARE_SOURCES } from "@/lib/square-config";
 import {
+  classifyWeiboSessionFromNames,
+  classifyXSessionFromNames,
+} from "@/lib/platform-session";
+import {
   canonicalRequestUrl,
   clearExpiredRiskPause,
   createPlatformPolicyState,
@@ -54,12 +58,12 @@ const LIMITS = { minWidth: 360, minHeight: 480, maxWidth: 1240, maxHeight: 1600 
 // 合并同一时刻到达的打开请求。连续点击或 popup 重复触发时，避免多个请求
 // 在 findReaderWindow 完成前同时通过 windows.create 创建重复窗口。
 let readerWindowOpenPromise = null;
-// 只有这三个 cookie 能反映雪球登录态；xq_a_token 匿名访问也会下发，不能单独作为登录依据。
-const SESSION_COOKIES = ["u", "xq_is_login", "xq_a_token"];
-// X 登录痕迹：只检查 cookie 名是否存在，绝不读取/记录/外传 cookie 值
+// 雪球匿名访问也会下发 u（游客设备号）与 xq_a_token，不能单独作为登录依据。
+const SESSION_COOKIES = ["u", "xq_is_login", "xq_a_token", "xq_r_token", "xqat"];
+// X 登录痕迹：只检查 cookie 名是否存在，绝不读取/记录/外传 cookie 值（游客也会有 ct0，需 auth_token）
 const X_SESSION_COOKIE_NAMES = ["auth_token", "ct0", "twid"];
-// 微博：SUB 判定登录；读取 XSRF-TOKEN 值仅用于同域 ajax 头，不落盘不外传
-const WEIBO_SESSION_COOKIE_NAMES = ["SUB", "XSRF-TOKEN", "SUBP", "WBPSESS"];
+// 微博：游客也会下发 SUB，需同时具备 SSOLoginState / ALF / SCF 才判已登录；读取 XSRF-TOKEN 值仅用于同域 ajax 头
+const WEIBO_SESSION_COOKIE_NAMES = ["SUB", "SSOLoginState", "ALF", "SCF", "XSRF-TOKEN", "SUBP", "WBPSESS"];
 const WEIBO_HOME = "https://weibo.com/";
 const WEIBO_TAB = /^https?:\/\/(?:[^/]*\.)?weibo\.com\//i;
 let weiboFollowingCache = { at: 0, users: [] };
@@ -426,9 +430,9 @@ function computeAdaptiveSpacingMs(platform, policy, now) {
   platformBurstTokens.set(platform, 0);
   const targetGap =
     platform === "x"
-      ? recent60s >= 12
-        ? 450
-        : 220
+      ? recent60s >= 10
+        ? 1100
+        : 650
       : strict
         ? recent60s >= 12
           ? 3000
@@ -440,7 +444,10 @@ function computeAdaptiveSpacingMs(platform, policy, now) {
           : recent60s >= 8
             ? 900
             : 520;
-  return Math.max(0, targetGap - idleMs);
+  const baseWait = Math.max(0, targetGap - idleMs);
+  if (baseWait <= 0) return 0;
+  // 加入少量随机抖动，避免等距突发请求触发边缘限频。
+  return baseWait + Math.floor(Math.random() * 250);
 }
 
 /**
@@ -930,7 +937,7 @@ function parseUid(text) {
   return loose ? loose[1] : "";
 }
 
-// status: logged-in（有 u 或 xq_is_login）/ logged-out（无任何登录痕迹）/ unknown（只有匿名 token）
+// status: logged-in（明确登录标记或带认证刷新令牌）/ logged-out（未登录或仅有游客 u）/ unknown（读 cookie 异常）
 async function readSession() {
   let list = [];
   let readable = true;
@@ -944,30 +951,35 @@ async function readSession() {
   for (const cookie of Array.isArray(list) ? list : []) {
     if (cookie && cookie.name) map[cookie.name] = String(cookie.value == null ? "" : cookie.value);
   }
-  const uid = parseUid(map["u"]);
   const flag = String(map["xq_is_login"] || "")
     .trim()
     .toLowerCase();
   const hasLoginFlag = flag === "1" || flag === "true";
+  const explicitLoggedOut = flag === "0" || flag === "false";
+  const hasAuthToken = !!(map["xq_r_token"] || map["xqat"]);
+  // 雪球未登录访问也会写入 13 位游客 u；仅在明确登录态或存在认证令牌时认可 uid
+  const rawUid = parseUid(map["u"]);
+  const uid = !explicitLoggedOut && (hasLoginFlag || hasAuthToken) ? rawUid : "";
   const hasToken = !!map["xq_a_token"];
 
   let status = "logged-out";
   if (!readable) status = "unknown"; // 读不到 cookie（权限/接口异常）≠ 未登录
-  else if (uid || hasLoginFlag) status = "logged-in";
-  else if (hasToken) status = "unknown"; // 匿名也会下发 token，不足以判定登录
+  else if (explicitLoggedOut) status = "logged-out";
+  else if (hasLoginFlag || (uid && hasAuthToken)) status = "logged-in";
 
   return {
     status,
     uid,
     hasLoginFlag,
     hasToken,
+    explicitLoggedOut,
     readable,
     cookieCount: Object.keys(map).length,
     readAt: Date.now(),
   };
 }
 
-/** X 登录痕迹：只看 cookie 名，不读 value */
+/** X 登录痕迹：只看 cookie 名，不读 value（要求 auth_token，排除游客 ct0 误判） */
 async function readXSession() {
   let readable = true;
   let names = [];
@@ -980,15 +992,11 @@ async function readXSession() {
     readable = false;
     names = [];
   }
-  const set = new Set(names);
-  const hasAuth = X_SESSION_COOKIE_NAMES.some((n) => set.has(n));
-  let status = "logged-out";
-  if (!readable) status = "unknown";
-  else if (hasAuth) status = "logged-in";
+  const status = classifyXSessionFromNames(names, readable);
   return { status, readable, platform: "x", readAt: Date.now() };
 }
 
-/** 微博登录痕迹：有 SUB 视为已登录；只在需要发 ajax 时另读 XSRF-TOKEN 值 */
+/** 微博登录痕迹：需 SUB + 登录标记（排除游客 SUB 误判）；只在需要发 ajax 时另读 XSRF-TOKEN 值 */
 async function readWeiboSession() {
   let readable = true;
   let names = [];
@@ -1003,11 +1011,7 @@ async function readWeiboSession() {
     readable = false;
     names = [];
   }
-  const set = new Set(names);
-  let status = "logged-out";
-  if (!readable) status = "unknown";
-  else if (set.has("SUB")) status = "logged-in";
-  else if (WEIBO_SESSION_COOKIE_NAMES.some((n) => n !== "SUB" && set.has(n))) status = "unknown";
+  const status = classifyWeiboSessionFromNames(names, readable);
   return { status, readable, platform: "weibo", readAt: Date.now() };
 }
 
@@ -3558,12 +3562,14 @@ async function parseSourceInput(raw) {
   return { error: "UNRECOGNIZED" };
 }
 
-async function resolveSourceSpec(spec, hint) {
+async function resolveSourceSpec(spec, hint, opts) {
   if (spec.error) return { ok: false, error: spec.error };
-  // 选择器已带昵称/头像时只落本地，不拉资料；时间线等用户点开再请求
+  const isBatch = !!(opts && opts.batch);
+  // 选择器已带昵称/头像时直接落本地；批量添加 X 用户时即便缺头像也跳过 profile 突发请求，后续拉时间线时自动补齐头像
   const hintId = hint && String(hint.id || "").trim();
   const hintName = hint && String(hint.name || "").trim();
-  if (hintId && hintName) {
+  const hintAvatar = hint && String(hint.avatar || "").trim();
+  if (hintId && hintName && (spec.platform !== "x" || hintAvatar || isBatch)) {
     const want = String(spec.id || "").trim();
     const idOk =
       spec.platform === "x"
@@ -3578,7 +3584,7 @@ async function resolveSourceSpec(spec, hint) {
             platform: "x",
             id: handle,
             name: hintName,
-            avatar: String(hint.avatar || "").slice(0, 500),
+            avatar: hintAvatar.slice(0, 500),
             handle,
           },
         };
@@ -3631,14 +3637,27 @@ async function resolveSourceSpec(spec, hint) {
   }
   if (spec.platform === "x") {
     const handle = String(spec.id || "").toLowerCase();
+    const fallbackName = hintId && hintId.toLowerCase() === handle && hintName ? hintName : handle;
+    const profileUrl = "https://api.fxtwitter.com/2/profile/" + encodeURIComponent(handle);
     try {
-      const data = await fetch(
-        "https://api.fxtwitter.com/2/profile/" + encodeURIComponent(handle),
-        { cache: "no-store" },
-      );
-      const json = await data.json();
+      const guarded = await runGuardedPlatformRequest("x", profileUrl, async () => {
+        const response = await fetch(profileUrl, { cache: "no-store" });
+        const text = await response.text();
+        const risk = riskDetails(response.status, text, response.headers);
+        if (risk) {
+          const blocked = new Error("HTTP " + response.status);
+          blocked.platformRisk = risk;
+          throw blocked;
+        }
+        try {
+          return JSON.parse(text);
+        } catch {
+          return null;
+        }
+      });
+      const json = guarded.ok ? guarded.value : null;
       const user = json && (json.user || json.profile);
-      const name = String(user?.name || handle).trim();
+      const name = String(user?.name || fallbackName).trim();
       const avatar = String(user?.avatar_url || "")
         .replace(/^http:\/\//i, "https://")
         .replace("_normal", "_bigger")
@@ -3646,13 +3665,13 @@ async function resolveSourceSpec(spec, hint) {
       if (json && json.code === 200) {
         return {
           ok: true,
-          source: { platform: "x", id: handle, name: name || handle, avatar, handle },
+          source: { platform: "x", id: handle, name: name || fallbackName, avatar, handle },
         };
       }
     } catch (error) {
       /* fallback below */
     }
-    return { ok: true, source: { platform: "x", id: handle, name: handle, avatar: "", handle } };
+    return { ok: true, source: { platform: "x", id: handle, name: fallbackName, avatar: "", handle } };
   }
   const want = String(spec.id || "").trim();
   if (!/^\d+$/.test(want)) return { ok: false, error: "BAD_TARGET" };
@@ -3874,6 +3893,7 @@ async function fetchXTimeline(handle, cursor) {
 async function persistTimelineFeed(feedKeyValue, posts, meta) {
   const run = timelinePersistChain.catch(() => {}).then(async () => {
     const stored = await chrome.storage.local.get([
+      "sources",
       "timelines",
       "timelineSync",
       "timelineError",
@@ -3943,13 +3963,34 @@ async function persistTimelineFeed(feedKeyValue, posts, meta) {
       nextFresh.push(value);
     }
     timelineFresh[feedKeyValue] = nextFresh.slice(-300);
-    await chrome.storage.local.set({
+    const patch = {
       timelines,
       timelineSync,
       timelineError,
       timelinePaging,
       timelineFresh,
-    });
+    };
+    const discoveredAvatar =
+      merged.find(
+        (post) =>
+          post &&
+          !post.isRetweet &&
+          typeof post.authorAvatar === "string" &&
+          /^https?:\/\//i.test(post.authorAvatar),
+      )?.authorAvatar ||
+      merged.find(
+        (post) => post && typeof post.authorAvatar === "string" && /^https?:\/\//i.test(post.authorAvatar),
+      )?.authorAvatar;
+    if (discoveredAvatar && Array.isArray(stored.sources)) {
+      let sourcesChanged = false;
+      const nextSources = stored.sources.map((src) => {
+        if (!src || feedKeyFrom(src) !== feedKeyValue || hasHttpAvatar(src.avatar)) return src;
+        sourcesChanged = true;
+        return { ...src, avatar: discoveredAvatar.slice(0, 500) };
+      });
+      if (sourcesChanged) patch.sources = nextSources;
+    }
+    await chrome.storage.local.set(patch);
     if (!info.silent) {
       broadcast({
         type: "USER_TIMELINE_RESULT",
@@ -4634,7 +4675,7 @@ function handleAddSource(message, spec, sendResponse) {
 
   Promise.resolve()
     .then(async () => {
-      const result = await resolveSourceSpec(spec, hint);
+      const result = await resolveSourceSpec(spec, hint, { batch: message.batch === true });
       if (!result || !result.ok || !result.source) {
         sendResponse({ ok: false, error: (result && result.error) || "UNRECOGNIZED" });
         return;

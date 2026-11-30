@@ -409,13 +409,13 @@ describe("actual background request boundary integration", () => {
     expect(request?.options.headers["X-XSRF-TOKEN"]).toBe("test-xsrf-token");
   });
 
-  it("surfaces Weibo API rejection codes instead of reporting an empty feed", async () => {
+  it("surfaces friendly Weibo login errors instead of reporting an empty feed", async () => {
     const rejected = weiboTimelineHarness({ ok: -100, url: "https://weibo.com/" });
     const result = await rejected.context.fetchWeiboTimeline("123456", 1);
-    expect(result).toMatchObject({ ok: false, error: "微博接口返回失败状态 (ok=-100)" });
+    expect(result).toMatchObject({ ok: false, error: "微博接口需要登录或验证，请先登录微博后重试" });
     expect(result.posts).toBeUndefined();
     expect(rejected.finalized).toEqual([
-      { platform: "weibo", result: { ok: false, error: "微博接口返回失败状态 (ok=-100)" } },
+      { platform: "weibo", result: { ok: false, error: "微博接口需要登录或验证，请先登录微博后重试" } },
     ]);
 
     const empty = weiboTimelineHarness({ ok: 1, data: { list: [] } });
@@ -538,40 +538,15 @@ describe("actual background request boundary integration", () => {
     expect(fetchCredentials).toEqual(["omit", "include"]);
   });
 
-  it("opens and closes a non-active temporary Xueqiu tab when no page is open", async () => {
+  it("never opens a temporary Xueqiu tab when no page is open", async () => {
     let createOptions: any;
-    let removedTabId: number | undefined;
-    const executeScript = async ({ func, args }: any) => {
-      const result = await runInNewContext(`(${func.toString()})(...args)`, {
-        URL,
-        location: {
-          href: "https://xueqiu.com/",
-          origin: "https://xueqiu.com",
-          protocol: "https:",
-          hostname: "xueqiu.com",
-        },
-        fetch: async () => ({
-          ok: true,
-          status: 200,
-          text: async () => '{"statuses":[{"id":"post-2"}]}',
-        }),
-        args,
-      });
-      return [{ result }];
-    };
-    const { context } = harness({ executeScript });
+    const { context } = harness();
     context.findXueqiuTab = async () => null;
     context.XUEQIU_HOME = "https://xueqiu.com/";
-    context.waitForComplete = async () => true;
-    context.getTab = async (id: number) => ({ id, status: "complete", url: "https://xueqiu.com/" });
     context.chrome.runtime = { lastError: null };
     context.chrome.tabs.create = (options: any, callback: (tab: any) => void) => {
       createOptions = options;
       callback({ id: 91, status: "loading" });
-    };
-    context.chrome.tabs.remove = (id: number, callback: () => void) => {
-      removedTabId = id;
-      callback();
     };
     context.fetch = async () => ({
       ok: false,
@@ -584,13 +559,13 @@ describe("actual background request boundary integration", () => {
       context,
     );
 
-    const data = await context.fetchXueqiuJson(
-      "https://xueqiu.com/statuses/user_timeline.json?user_id=12345&page=1",
-      { sessionFallback: true },
-    );
+    await expect(
+      context.fetchXueqiuJson(
+        "https://xueqiu.com/statuses/user_timeline.json?user_id=12345&page=1",
+        { sessionFallback: true },
+      ),
+    ).rejects.toThrow("XUEQIU_SESSION_REQUIRED");
 
-    expect(data).toEqual({ statuses: [{ id: "post-2" }] });
-    expect(createOptions).toEqual({ url: "https://xueqiu.com/", active: false });
-    expect(removedTabId).toBe(91);
+    expect(createOptions).toBeUndefined();
   });
 });

@@ -51,7 +51,8 @@ export function Clamp({
       {overflow ? (
         <button
           type="button"
-          className="mt-0.5 text-[11px] font-medium tracking-[0.02em] text-primary hover:text-primary/80"
+          aria-expanded={expanded}
+          className="-mx-1 mt-0.5 inline-flex items-center rounded px-1 py-0.5 text-[11px] font-medium tracking-[0.02em] text-primary transition-[color,transform] duration-[150ms] ease-[var(--ease-out)] hover:text-primary/80 active:scale-[0.97] motion-reduce:active:scale-100"
           onClick={(event) => {
             event.stopPropagation();
             setExpanded((v) => !v);

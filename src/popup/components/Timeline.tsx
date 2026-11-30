@@ -1,4 +1,5 @@
 import {
+  memo,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -85,12 +86,10 @@ function TimelineEmpty({ title, description }: { title: string; description: str
   );
 }
 
-/** 引文：左竖线 + 弱化墨色，替代灰底方框，兼顾雪球回帖主次分层 */
-function QuoteBlock({
-  authorName,
-  text,
-  unavailable,
-  mediaUrls,
+/** 统一引用与转发链容器：同一卡片内用 1px 细线分层，避免双灰框堆叠与圆角左竖线变形 */
+function QuotedContextCard({
+  chain,
+  embed,
   platform,
   query,
   translateEnabled,
@@ -98,10 +97,13 @@ function QuoteBlock({
   hiddenMediaKeys,
   onHideMedia,
 }: {
-  authorName: string;
-  text: string;
-  unavailable: boolean;
-  mediaUrls: string[];
+  chain: ChainEntry[];
+  embed: {
+    authorName: string;
+    text: string;
+    unavailable: boolean;
+    mediaUrls: string[];
+  } | null;
   platform: string;
   query: string;
   translateEnabled: boolean;
@@ -109,65 +111,70 @@ function QuoteBlock({
   hiddenMediaKeys?: Set<string>;
   onHideMedia?: (key: string, url: string) => void;
 }) {
-  const deleted = !unavailable && !mediaUrls.length && looksDeletedPlaceholder(text);
-  return (
-    <div className="mt-2.5 rounded-lg border border-border/60 border-l-2 border-l-primary/35 bg-foreground/[0.025] px-3 py-2">
-      {unavailable || deleted ? (
-        <p className="text-[11px] tracking-[0.015em] text-muted-foreground/75">
-          {deleted ? text : "原帖内容暂不可用"}
-        </p>
-      ) : (
-        <>
-          {authorName ? (
-            <div className="text-[11.5px] font-semibold tracking-[-0.005em] text-foreground/85">
-              {authorName}
-            </div>
-          ) : null}
-          {text ? (
-            <TranslatableText
-              text={text}
-              query={query}
-              density="compact"
-              enabled={translateEnabled}
-              clampLines={3}
-              className="!text-foreground/75"
-            />
-          ) : null}
-        </>
-      )}
-      <MediaGrid
-        urls={mediaUrls}
-        compact
-        platform={platform}
-        mediaKeyForUrl={mediaKeyForUrl}
-        hiddenMediaKeys={hiddenMediaKeys}
-        onHideMedia={onHideMedia}
-      />
-    </div>
-  );
-}
+  const hasChain = chain.length > 0;
+  const hasEmbed = Boolean(embed);
+  if (!hasChain && !hasEmbed) return null;
+  const deleted =
+    embed && !embed.unavailable && !embed.mediaUrls.length && looksDeletedPlaceholder(embed.text);
 
-/** 雪球转发链 `//@某人:`：从正文拆出，按「谁：说了什么」浅底分层，不再糊进正文 */
-function ForwardChain({ chain, query }: { chain: ChainEntry[]; query: string }) {
   return (
-    <div className="mt-2.5 rounded-lg border border-border/55 bg-foreground/[0.025] px-3 py-2">
-      <Clamp
-        lines={4}
-        resetKey={chain.map((c) => c.name + c.text).join("|")}
-        density="compact"
-        className="text-pretty-body break-words whitespace-pre-wrap select-text !text-foreground/75"
-      >
-        {chain.map((entry, i) => (
-          <span key={i} className={cn("block", i > 0 && "mt-1.5")}>
-            <span className="font-semibold text-foreground/85">{entry.name}</span>
-            {entry.replyTo ? (
-              <span className="text-muted-foreground/75"> 回复 {entry.replyTo}</span>
-            ) : null}
-            <span className="text-foreground/80">：</span>
-            <RichText text={entry.text} query={query} />
-          </span>
-        ))}
-      </Clamp>
+    <div className="mt-2.5 overflow-hidden rounded-xl border border-border/60 bg-foreground/[0.022]">
+      {hasChain ? (
+        <div className="px-3 py-2.5">
+          <Clamp
+            lines={4}
+            resetKey={chain.map((c) => c.name + c.text).join("|")}
+            density="compact"
+            className="text-pretty-body break-words whitespace-pre-wrap select-text !text-foreground/78"
+          >
+            {chain.map((entry, i) => (
+              <span key={i} className={cn("block", i > 0 && "mt-1.5")}>
+                <span className="font-semibold text-foreground/90">{entry.name}</span>
+                {entry.replyTo ? (
+                  <span className="text-muted-foreground/75"> 回复 {entry.replyTo}</span>
+                ) : null}
+                <span className="text-foreground/75">：</span>
+                <RichText text={entry.text} query={query} />
+              </span>
+            ))}
+          </Clamp>
+        </div>
+      ) : null}
+      {embed ? (
+        <div className={cn("px-3 py-2.5", hasChain && "border-t border-border/50 bg-foreground/[0.015]")}>
+          {embed.unavailable || deleted ? (
+            <p className="text-[11px] tracking-[0.015em] text-muted-foreground/75">
+              {deleted ? embed.text : "原帖内容暂不可用"}
+            </p>
+          ) : (
+            <>
+              {embed.authorName ? (
+                <div className="mb-0.5 text-[11.5px] font-semibold tracking-[-0.005em] text-foreground/88">
+                  {embed.authorName}
+                </div>
+              ) : null}
+              {embed.text ? (
+                <TranslatableText
+                  text={embed.text}
+                  query={query}
+                  density="compact"
+                  enabled={translateEnabled}
+                  clampLines={3}
+                  className="!text-foreground/75"
+                />
+              ) : null}
+            </>
+          )}
+          <MediaGrid
+            urls={embed.mediaUrls}
+            compact
+            platform={platform}
+            mediaKeyForUrl={mediaKeyForUrl}
+            hiddenMediaKeys={hiddenMediaKeys}
+            onHideMedia={onHideMedia}
+          />
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -225,7 +232,7 @@ function PlatformBadge({ platform, label }: { platform: string; label: string })
   );
 }
 
-function PostRow({
+const PostRow = memo(function PostRow({
   post,
   person,
   platform,
@@ -236,6 +243,7 @@ function PostRow({
   translateEnabled,
   onOpen,
   anchorKey,
+  kbdFocused,
   hiddenMediaKeys,
   onHideMedia,
 }: {
@@ -249,6 +257,7 @@ function PostRow({
   translateEnabled: boolean;
   onOpen: (post: Post) => void;
   anchorKey: string;
+  kbdFocused?: boolean;
   hiddenMediaKeys?: Set<string>;
   onHideMedia?: (media: HomeHiddenMedia) => void;
   surface?: ReadingSurface;
@@ -355,19 +364,18 @@ function PostRow({
         hiddenMediaKeys={hiddenMediaKeys}
         onHideMedia={onHideMedia ? hideMedia("post", displayName) : undefined}
       />
-      {card.chain.length ? <ForwardChain chain={card.chain} query={query} /> : null}
-      {card.embed ? (
-        <QuoteBlock
-          authorName={card.embed.authorName}
-          text={card.embed.text}
-          unavailable={card.embed.unavailable}
-          mediaUrls={card.embed.mediaUrls}
+      {card.chain.length || card.embed ? (
+        <QuotedContextCard
+          chain={card.chain}
+          embed={card.embed}
           platform={platform}
           query={query}
           translateEnabled={translateEnabled}
           mediaKeyForUrl={onHideMedia ? mediaKeyFor("quote") : undefined}
           hiddenMediaKeys={hiddenMediaKeys}
-          onHideMedia={onHideMedia ? hideMedia("quote", card.embed.authorName) : undefined}
+          onHideMedia={
+            onHideMedia && card.embed ? hideMedia("quote", card.embed.authorName) : undefined
+          }
         />
       ) : null}
       {showAvatar && hasMetrics ? <Metrics post={post} density={density} /> : null}
@@ -379,6 +387,7 @@ function PostRow({
       className={cn(
         "content-auto row-hairline group relative px-4 transition-colors duration-150 hover:bg-foreground/[0.018]",
         density === "compact" ? "py-3" : density === "spacious" ? "py-5" : "py-[15px]",
+        kbdFocused && "bg-primary/[0.045] ring-1 ring-inset ring-primary/25",
       )}
       data-id={post.id}
       data-feed={post.feedKey}
@@ -386,6 +395,7 @@ function PostRow({
       data-card-kind={card.kind}
       data-post-key={anchorKey}
       data-anchor={anchorKey}
+      data-kbd-focused={kbdFocused ? "true" : undefined}
     >
       {showAvatar ? (
         <div className="flex gap-3">
@@ -419,47 +429,36 @@ function PostRow({
           </div>
         </div>
       ) : (
-        // 单源流：无头像/用户名；正文直接起排，互动与时间统一落在底部。
+        // 单源流：时间左对齐作为视觉锚点，转发/回复紧随其后，消除左侧大片空白。
         <div className="min-w-0">
           <span className="sr-only">{displayName}</span>
-          {card.hint || card.replyLabel ? (
-            <div className="mb-1 flex min-w-0 items-center gap-1.5">
+          <div className="mb-1 flex min-w-0 items-center gap-1.5">
+            <div className="flex min-w-0 flex-1 items-center gap-1.5">
+              {timeElement}
               {card.hint ? (
-                <span className="inline-flex min-w-0 items-center gap-1 text-[10.5px] tracking-[0.02em] text-muted-foreground/80">
+                <span className="inline-flex min-w-0 items-center gap-1 text-[11px] tracking-[0.01em] text-muted-foreground/75">
+                  <span className="text-muted-foreground/45" aria-hidden="true">·</span>
                   <Repeat2 className="size-[11px] shrink-0 opacity-75" />
                   <span className="truncate">{card.hint}</span>
                 </span>
               ) : null}
               {card.replyLabel ? (
-                <span className="inline-flex min-w-0 items-center gap-1 text-[11px] font-normal text-muted-foreground/85">
-                  <CornerUpLeft className="size-[11px] shrink-0 opacity-75" />
+                <span className="inline-flex min-w-0 items-center gap-1 text-[11px] font-normal text-muted-foreground/70">
+                  <span className="text-muted-foreground/45" aria-hidden="true">·</span>
+                  <CornerUpLeft className="size-[10.5px] shrink-0 opacity-70" />
                   <span className="truncate">{card.replyLabel}</span>
                 </span>
               ) : null}
             </div>
-          ) : null}
-          {bodyBlock}
-          <div
-            className={cn(
-              "flex items-center justify-between gap-3",
-              density === "compact" ? "mt-2" : density === "spacious" ? "mt-3.5" : "mt-2.5",
-            )}
-          >
-            {hasMetrics ? (
-              <Metrics post={post} density={density} className="!mt-0" />
-            ) : (
-              <span aria-hidden="true" />
-            )}
-            <span className="ml-auto flex shrink-0 items-center gap-0.5">
-              {timeElement}
-              {actionButtons}
-            </span>
+            <span className="ml-auto flex shrink-0 items-center pl-2">{actionButtons}</span>
           </div>
+          {bodyBlock}
+          {hasMetrics ? <Metrics post={post} density={density} /> : null}
         </div>
       )}
     </article>
   );
-}
+});
 
 type DayGroup = { key: string; label: string; posts: Post[] };
 
@@ -571,7 +570,8 @@ export function Timeline({
   scrollSyncKey?: string;
   showSingleSourceAvatars?: boolean;
 }) {
-  const personMap = new Map(feedList.map((p) => [p.key, p]));
+  const personMap = useMemo(() => new Map(feedList.map((p) => [p.key, p])), [feedList]);
+  const groups = useMemo(() => groupByDay(posts), [posts]);
   const scrollerRef = useRef<HTMLDivElement | null>(null);
   const [scrollerEl, setScrollerEl] = useState<HTMLDivElement | null>(null);
   const feedKey = isAllFeed ? FEED_ALL : activeFeedKey;
@@ -597,7 +597,10 @@ export function Timeline({
   const jumpGenRef = useRef(0);
   const jumpCleanupRef = useRef<(() => void) | null>(null);
   const lastScrollRef = useRef(0);
-  const [scrollTop, setScrollTop] = useState(0);
+  const scrollTopRef = useRef(0);
+  const freshCountRef = useRef(0);
+  const [showFreshCue, setShowFreshCue] = useState(false);
+  const [focusedKey, setFocusedKey] = useState<string | null>(null);
   const restoringRef = useRef(false);
   const positionsRef = useRef<Record<string, ReadingPosition>>({});
   const positionsLoadedRef = useRef(false);
@@ -639,7 +642,9 @@ export function Timeline({
         el.getBoundingClientRect().top - scroller.getBoundingClientRect().top - offset;
       if (Math.abs(delta) > 1) scroller.scrollTop += delta;
       lastScrollRef.current = scroller.scrollTop;
-      setScrollTop(scroller.scrollTop);
+      scrollTopRef.current = scroller.scrollTop;
+      const nextCue = shouldShowFreshCue(freshCountRef.current, scroller.scrollTop);
+      setShowFreshCue((prev) => (prev === nextCue ? prev : nextCue));
       anchorRef.current = { key, offset };
       return true;
     } finally {
@@ -697,6 +702,69 @@ export function Timeline({
     () => countFreshPosts(posts, timelineFresh, isAllFeed ? "" : activeFeedKey),
     [posts, timelineFresh, isAllFeed, activeFeedKey],
   );
+  freshCountRef.current = freshCount;
+
+  useEffect(() => {
+    const nextCue = shouldShowFreshCue(freshCount, scrollTopRef.current);
+    setShowFreshCue((prev) => (prev === nextCue ? prev : nextCue));
+  }, [freshCount]);
+
+  useEffect(() => {
+    setFocusedKey(null);
+  }, [contextKey]);
+
+  useEffect(() => {
+    if (surface !== "reader" || !contextPosts.length) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.metaKey || event.ctrlKey || event.altKey) return;
+      const target = event.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      if (document.querySelector('[role="dialog"]')) return;
+      const key = event.key.toLowerCase();
+      if (key === "j" || key === "k") {
+        event.preventDefault();
+        setFocusedKey((prev) => {
+          const idx = prev ? contextPosts.indexOf(prev) : -1;
+          const nextIdx =
+            key === "j"
+              ? idx < 0
+                ? 0
+                : Math.min(contextPosts.length - 1, idx + 1)
+              : idx < 0
+                ? 0
+                : Math.max(0, idx - 1);
+          const nextKey = contextPosts[nextIdx] ?? null;
+          if (nextKey && scrollerRef.current) {
+            const el = scrollerRef.current.querySelector<HTMLElement>(
+              `[data-anchor="${cssAttr(nextKey)}"]`,
+            );
+            // 键盘导航不加平滑滚动动画，直接瞬切定位
+            el?.scrollIntoView({ block: "nearest", behavior: "auto" });
+          }
+          return nextKey;
+        });
+      } else if (key === "o" && focusedKey) {
+        const idx = contextPosts.indexOf(focusedKey);
+        const post = idx >= 0 ? posts[idx] : undefined;
+        if (post?.url) {
+          event.preventDefault();
+          onOpen(post);
+        }
+      } else if (event.key === "Escape" && focusedKey) {
+        setFocusedKey(null);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [surface, contextPosts, focusedKey, posts, onOpen]);
 
   const jumpToLatest = useCallback(() => {
     const scroller = scrollerRef.current;
@@ -970,7 +1038,6 @@ export function Timeline({
       }
     }
   } else {
-    const groups = groupByDay(posts);
     body = (
       <>
         {groups.map((group) => (
@@ -1006,7 +1073,7 @@ export function Timeline({
               return (
                 <PostRow
                   key={anchorKey}
-                  post={{ ...post, feedKey: feedKeyValue }}
+                  post={post.feedKey === feedKeyValue ? post : { ...post, feedKey: feedKeyValue }}
                   person={person}
                   platform={platform}
                   displayName={displayName}
@@ -1016,6 +1083,7 @@ export function Timeline({
                   translateEnabled={translateEnabled}
                   onOpen={onOpen}
                   anchorKey={anchorKey}
+                  kbdFocused={focusedKey === anchorKey}
                   hiddenMediaKeys={hiddenMediaKeys}
                   onHideMedia={onHideMedia}
                 />
@@ -1035,7 +1103,6 @@ export function Timeline({
     );
   }
 
-  const showFreshCue = shouldShowFreshCue(freshCount, scrollTop);
   const cueLabel = showFreshCue ? "已更新 " + freshCount + " 条" : "";
 
   return (
@@ -1059,7 +1126,9 @@ export function Timeline({
         onScroll={(event) => {
           const el = event.currentTarget;
           if (el.clientHeight === 0) return;
-          setScrollTop(el.scrollTop);
+          scrollTopRef.current = el.scrollTop;
+          const nextCue = shouldShowFreshCue(freshCountRef.current, el.scrollTop);
+          setShowFreshCue((prev) => (prev === nextCue ? prev : nextCue));
           if (
             !loadingMore &&
             !loadMoreDone &&
@@ -1069,7 +1138,14 @@ export function Timeline({
           ) {
             onScrollNearEnd();
           }
-          if (flyingToTopRef.current || applyingAnchorRef.current || restoringRef.current || holdingPinRef.current || suppressJumpAckRef.current) {
+          if (
+            el.dataset.syncScrolling === "1" ||
+            flyingToTopRef.current ||
+            applyingAnchorRef.current ||
+            restoringRef.current ||
+            holdingPinRef.current ||
+            suppressJumpAckRef.current
+          ) {
             lastScrollRef.current = el.scrollTop;
             return;
           }
