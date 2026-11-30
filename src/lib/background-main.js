@@ -407,14 +407,19 @@ function hashString(value) {
   return hash >>> 0;
 }
 
+const PRIVATE_PLATFORM_WINDOW_MAX = 25;
+const STRICT_RATE_LIMIT_PLATFORMS = new Set(["weibo", "xueqiu", "x-account"]);
+
 function computeAdaptiveSpacingMs(platform, policy, now) {
   const recent60s = (policy.history || []).filter((at) => now - at < 60_000).length;
   const idleMs = policy.lastAt ? Math.max(0, now - policy.lastAt) : 60_000;
-  // 平台空闲 >= 4 秒时补充 2 个突发令牌，保证单次点击/打开零延迟；连续批量请求平滑错峰。
-  let burst = platformBurstTokens.has(platform) ? platformBurstTokens.get(platform) : 2;
-  if (idleMs >= 4000) burst = 2;
-  else if (idleMs >= 2000 && burst < 1) burst = 1;
-  if (burst > 0 && recent60s < 10) {
+  const strict = STRICT_RATE_LIMIT_PLATFORMS.has(platform);
+  // 私有/高风控平台（微博、雪球、X 账号态）空闲 >= 6 秒仅补 1 个突发令牌，连续请求拉大间隔，避免触发平台风控。
+  const maxBurst = strict ? 1 : 2;
+  let burst = platformBurstTokens.has(platform) ? platformBurstTokens.get(platform) : maxBurst;
+  if (idleMs >= (strict ? 6000 : 4000)) burst = maxBurst;
+  else if (!strict && idleMs >= 2000 && burst < 1) burst = 1;
+  if (burst > 0 && recent60s < (strict ? 6 : 10)) {
     platformBurstTokens.set(platform, burst - 1);
     return 0;
   }
@@ -424,11 +429,17 @@ function computeAdaptiveSpacingMs(platform, policy, now) {
       ? recent60s >= 12
         ? 450
         : 220
-      : recent60s >= 16
-        ? 1400
-        : recent60s >= 8
-          ? 900
-          : 520;
+      : strict
+        ? recent60s >= 12
+          ? 3000
+          : recent60s >= 6
+            ? 2000
+            : 1200
+        : recent60s >= 16
+          ? 1400
+          : recent60s >= 8
+            ? 900
+            : 520;
   return Math.max(0, targetGap - idleMs);
 }
 
@@ -487,7 +498,21 @@ async function runGuardedPlatformRequest(platform, fingerprint, task, opts) {
       }
       const policy = platformPolicyStates.get(platform) || createPlatformPolicyState();
       platformPolicyStates.set(platform, policy);
-      const waitMs = computeAdaptiveSpacingMs(platform, policy, Date.now());
+      const checkNow = Date.now();
+      if (STRICT_RATE_LIMIT_PLATFORMS.has(platform)) {
+        policy.history = (policy.history || []).filter((at) => at > checkNow - PLATFORM_REQUEST_WINDOW_MS);
+        if (policy.history.length >= PRIVATE_PLATFORM_WINDOW_MAX) {
+          const retryAfterMs = Math.max(5000, policy.history[0] + PLATFORM_REQUEST_WINDOW_MS - checkNow);
+          return {
+            ok: false,
+            error: "请求频率保护中，请稍后再试",
+            reason: "请求频率保护中，请稍后再试",
+            retryAfterMs,
+            platformPause: false,
+          };
+        }
+      }
+      const waitMs = computeAdaptiveSpacingMs(platform, policy, checkNow);
       if (waitMs > 0) {
         await sleep(waitMs);
         const afterWaitPause = guardedRequestBackoff.get(platform);
@@ -528,7 +553,13 @@ async function runGuardedPlatformRequest(platform, fingerprint, task, opts) {
           };
         }
         const finishNow = Date.now();
-        platformRecentResponses.set(canonicalKey, { at: finishNow, value: result });
+        const isRejectedPayload =
+          result &&
+          typeof result === "object" &&
+          (Number(result.ok) === -100 || Number(result.error_code) === 400016);
+        if (!isRejectedPayload) {
+          platformRecentResponses.set(canonicalKey, { at: finishNow, value: result });
+        }
         if (platformRecentResponses.size > 200) {
           for (const [k, v] of platformRecentResponses) {
             if (finishNow - v.at >= RECENT_RESPONSE_DEDUPE_MS) platformRecentResponses.delete(k);
@@ -1020,43 +1051,48 @@ async function fetchWeiboJsonViaTab(url, referer) {
     !/(^|\.)weibo\.com$|(^|\.)weibo\.cn$/i.test(parsed.hostname)
   )
     throw new Error("WEIBO_URL_NOT_ALLOWED");
-  const guarded = await runGuardedPlatformRequest("weibo", parsed.href, async () => {
-    const tab = await findWeiboTab();
-    if (!tab || !tab.id) throw new Error("NO_WEIBO_TAB");
-    const xsrf = await readWeiboXsrfToken();
-    const [{ result, error } = {}] = await chrome.scripting.executeScript({
-      target: { tabId: tab.id },
-      world: "MAIN",
-      func: async (fetchUrl, pageReferer, token) => {
-        const headers = {
-          Accept: "application/json, text/plain, */*",
-          "X-Requested-With": "XMLHttpRequest",
-          Referer: String(pageReferer || location.origin + "/"),
-        };
-        if (token) headers["X-XSRF-TOKEN"] = String(token);
-        const response = await fetch(fetchUrl, {
-          // The request runs in the already logged-in Weibo tab. Omitting
-          // credentials makes Weibo answer with ok=-100 even though the tab
-          // itself is authenticated.
-          credentials: "include",
-          cache: "no-store",
-          headers,
-        });
-        return { status: response.status, ok: response.ok, text: await response.text(),
-          retryAfter: response.headers.get("Retry-After") || "" };
-      },
-      args: [String(url), String(referer || "https://weibo.com/"), xsrf],
-    });
-    if (error) {
-      throw new Error(String(error.message || error));
-    }
-    if (!result || typeof result.text !== "string") throw new Error("NON_JSON");
-    const risk = riskDetails(result.status, result.text, { get: () => result.retryAfter });
-    if (risk) return { __platformRisk: risk };
-    if (!result.ok) throw new Error("HTTP " + result.status);
-    if (/^\s*</.test(result.text) || /<html\b/i.test(result.text)) throw new Error("NON_JSON");
-    try { return JSON.parse(result.text); } catch { throw new Error("NON_JSON"); }
-  });
+  const tab = await findWeiboTab();
+  if (!tab || !tab.id) throw new Error("NO_WEIBO_TAB");
+  const guarded = await runGuardedPlatformRequest(
+    "weibo",
+    parsed.href,
+    async () => {
+      const xsrf = await readWeiboXsrfToken();
+      const [{ result, error } = {}] = await chrome.scripting.executeScript({
+        target: { tabId: tab.id },
+        world: "MAIN",
+        func: async (fetchUrl, pageReferer, token) => {
+          const headers = {
+            Accept: "application/json, text/plain, */*",
+            "X-Requested-With": "XMLHttpRequest",
+            Referer: String(pageReferer || location.origin + "/"),
+          };
+          if (token) headers["X-XSRF-TOKEN"] = String(token);
+          const response = await fetch(fetchUrl, {
+            // The request runs in the already logged-in Weibo tab. Omitting
+            // credentials makes Weibo answer with ok=-100 even though the tab
+            // itself is authenticated.
+            credentials: "include",
+            cache: "no-store",
+            headers,
+          });
+          return { status: response.status, ok: response.ok, text: await response.text(),
+            retryAfter: response.headers.get("Retry-After") || "" };
+        },
+        args: [String(url), String(referer || "https://weibo.com/"), xsrf],
+      });
+      if (error) {
+        throw new Error(String(error.message || error));
+      }
+      if (!result || typeof result.text !== "string") throw new Error("NON_JSON");
+      const risk = riskDetails(result.status, result.text, { get: () => result.retryAfter });
+      if (risk) return { __platformRisk: risk };
+      if (!result.ok) throw new Error("HTTP " + result.status);
+      if (/^\s*</.test(result.text) || /<html\b/i.test(result.text)) throw new Error("NON_JSON");
+      try { return JSON.parse(result.text); } catch { throw new Error("NON_JSON"); }
+    },
+    { force: true },
+  );
   if (!guarded.ok) {
     const failure = new Error(guarded.error || guarded.reason);
     failure.platformPause = !!guarded.platformPause;
@@ -1369,23 +1405,18 @@ function findWeiboMobileTab() {
   });
 }
 
-function releaseWeiboExtensionPause() {
-  const pause = guardedRequestBackoff.get("weibo");
-  const active = !!(pause && pause.until > Date.now());
-  if (!active) return false;
-  guardedRequestBackoff.set("weibo", { failures: 0, until: 0 });
-  const policy = platformPolicyStates.get("weibo");
-  if (policy) policy.pause = null;
-  void persistGuardedRequests();
-  return true;
-}
-
 async function fetchWeiboMobileJsonInPage(url, tabId) {
+  const initialPenalty = guardedRequestBackoff.get("weibo");
+  if (initialPenalty && initialPenalty.until > Date.now()) {
+    const error = new Error("平台暂时限制了请求，请稍后再试");
+    error.platformPause = true;
+    error.retryAfterMs = initialPenalty.until - Date.now();
+    throw error;
+  }
   const parsed = new URL(String(url));
   if (!/^https:$/.test(parsed.protocol) || !/(^|\.)weibo\.cn$/i.test(parsed.hostname))
     throw new Error("WEIBO_URL_NOT_ALLOWED");
   const run = weiboMobileChain.catch(() => {}).then(async () => {
-    releaseWeiboExtensionPause();
     const [{ result, error } = {}] = await chrome.scripting.executeScript({
       target: { tabId },
       world: "MAIN",
@@ -1497,7 +1528,7 @@ async function readWeiboFollowingFromMobile(selfUid) {
   ];
   for (const buildUrl of sources) {
     if (all.size) break;
-    for (let page = 1; page <= 15; page++) {
+    for (let page = 1; page <= 3; page++) {
       try {
         const data = await fetchWeiboMobileJson(buildUrl(page));
         if (data && (Number(data.code) === 300011 || Number(data.error_code) === 300011)) {
@@ -1546,7 +1577,7 @@ async function readWeiboFollowingFromMobile(selfUid) {
 async function readWeiboFollowingFromWeb(selfUid, opts) {
   const all = new Map();
   let reason = "";
-  for (let page = 1; page <= 10; page++) {
+  for (let page = 1; page <= 3; page++) {
     const url =
       "https://weibo.com/ajax/friendships/friends?page=" +
       page +
@@ -1900,7 +1931,6 @@ function publicWeiboStatusList(data) {
 
 async function fetchWeiboPublicTimeline(uid, page, sinceId) {
   if (typeof fetchWeiboMobileJson !== "function") return null;
-  if (typeof releaseWeiboExtensionPause === "function") releaseWeiboExtensionPause();
   const id = pickWeiboUid(uid);
   if (!id) return null;
   const pageNo = Math.max(1, Number(page) || 1);
@@ -1932,17 +1962,20 @@ async function fetchWeiboPublicTimeline(uid, page, sinceId) {
       const data = await fetchWeiboMobileJson(url);
       const raw = publicWeiboStatusList(data);
       const posts = raw.map((item) => minimalWeiboPost(item, id)).filter(Boolean);
-      if (pageNo > 1 && Number(data && data.ok) === -100) {
+      if (Number(data && data.ok) === -100) {
         weiboCursorMissAt.set(missKey, Date.now());
-        return { posts: [], hasMore: false, limited: true };
+        if (pageNo > 1) return { posts: [], hasMore: false, limited: true };
+        break;
       }
-      if (Number(data && data.ok) === -100) weiboCursorMissAt.set(missKey, Date.now());
       if (posts.length) {
         const nextSince = weiboCardlistSinceId(data);
         return { posts, hasMore: !!nextSince || raw.length >= 10, sinceId: nextSince };
       }
     } catch (error) {
+      if (error && error.platformPause) throw error;
       lastError = String((error && error.message) || error).slice(0, 80);
+      // 遇到 403/429/432 反爬或限频立刻止损，不轮询第二个 container。
+      if (/HTTP (?:403|429|432)|RATE_LIMIT|过于频繁/i.test(lastError)) break;
     }
   }
   if (lastError) throw new Error(lastError);
@@ -1953,6 +1986,47 @@ async function fetchWeiboTimeline(uid, page, sinceId) {
   const id = pickWeiboUid(uid);
   if (!id) return { ok: false, error: "BAD_USER_ID" };
   const pageNo = Math.max(1, Number(page) || 1);
+  // 免登录优先：未登录微博时直接走公开移动站接口，不先打必返 ok=-100 的私有接口。
+  const weiboSession =
+    typeof readWeiboSession === "function" ? await readWeiboSession().catch(() => null) : null;
+  if (weiboSession && weiboSession.status !== "logged-in") {
+    try {
+      const publicResult = await fetchWeiboPublicTimeline(id, pageNo, sinceId);
+      if (publicResult && publicResult.limited) {
+        return { ok: false, limited: true, error: "微博限制了继续加载，未登录只能看最近一页" };
+      }
+      if (publicResult && publicResult.posts.length) {
+        const success = {
+          ok: true,
+          posts: publicResult.posts,
+          hasMore: publicResult.hasMore,
+          page: pageNo,
+          sinceId: publicResult.sinceId || "",
+          public: true,
+        };
+        finishGuardedRequest("weibo", success);
+        return success;
+      }
+      const failed = { ok: false, error: "微博公开接口暂时受限，请稍后重试或登录微博后再试" };
+      finishGuardedRequest("weibo", failed, "timeline");
+      return failed;
+    } catch (error) {
+      const msg = String((error && error.message) || error);
+      const failed = {
+        ok: false,
+        error: error && error.platformPause
+          ? msg
+          : /RATE_LIMITED/i.test(msg)
+            ? "请求过于频繁，请稍后再试"
+            : "微博公开接口暂时受限，请稍后重试或登录微博后再试",
+        retryAfterMs: Number(error && error.retryAfterMs) || 0,
+        platformPause: !!(error && error.platformPause),
+        riskHandled: !!(error && error.platformPause),
+      };
+      finishGuardedRequest("weibo", failed, "timeline");
+      return failed;
+    }
+  }
   const url =
     "https://weibo.com/ajax/statuses/mymblog?uid=" +
     encodeURIComponent(id) +
@@ -1972,11 +2046,12 @@ async function fetchWeiboTimeline(uid, page, sinceId) {
     ) {
       try {
         data = await fetchWeiboJsonViaTab(url, "https://weibo.com/u/" + id);
-      } catch {
+      } catch (tabError) {
+        if (tabError && tabError.platformPause) throw tabError;
         // Keep the original API response below when no usable tab session exists.
       }
     }
-    if (data && typeof data === "object" && Number(data.ok) !== 1) {
+    if (data && typeof data === "object" && Number(data.ok) !== 1 && pageNo === 1) {
       try {
         const publicResult = await fetchWeiboPublicTimeline(id, pageNo, sinceId);
         if (publicResult && publicResult.limited) {
@@ -1987,7 +2062,8 @@ async function fetchWeiboTimeline(uid, page, sinceId) {
           finishGuardedRequest("weibo", success);
           return success;
         }
-      } catch {
+      } catch (publicError) {
+        if (publicError && publicError.platformPause) throw publicError;
         // Fall through to the original API error when the public endpoint is unavailable.
       }
     }
@@ -1999,9 +2075,11 @@ async function fetchWeiboTimeline(uid, page, sinceId) {
       Number(data.ok) !== 1
     ) {
       const code = Number(data.ok);
-      const detail = String(
-        data.message || data.msg || data.error || "微博接口返回失败状态 (ok=" + code + ")",
-      );
+      const fallbackDetail =
+        code === -100
+          ? "微博接口需要登录或验证，请先登录微博后重试"
+          : "微博接口返回失败状态 (ok=" + code + ")";
+      const detail = String(data.message || data.msg || data.error || fallbackDetail);
       const failed = { ok: false, error: detail.slice(0, 80) };
       finishGuardedRequest("weibo", failed, "timeline");
       return failed;
@@ -2016,18 +2094,20 @@ async function fetchWeiboTimeline(uid, page, sinceId) {
     finishGuardedRequest("weibo", success);
     return success;
   } catch (error) {
-    try {
-      const publicResult = await fetchWeiboPublicTimeline(id, pageNo, sinceId);
-      if (publicResult && publicResult.limited) {
-        return { ok: false, limited: true, error: "微博限制了继续加载，未登录只能看最近一页" };
+    if (!(error && error.platformPause) && pageNo === 1) {
+      try {
+        const publicResult = await fetchWeiboPublicTimeline(id, pageNo, sinceId);
+        if (publicResult && publicResult.limited) {
+          return { ok: false, limited: true, error: "微博限制了继续加载，未登录只能看最近一页" };
+        }
+        if (publicResult && publicResult.posts.length) {
+          const success = { ok: true, posts: publicResult.posts, hasMore: publicResult.hasMore, page: pageNo, sinceId: publicResult.sinceId || "", public: true };
+          finishGuardedRequest("weibo", success);
+          return success;
+        }
+      } catch {
+        // Keep the original request error below when the public endpoint is unavailable.
       }
-      if (publicResult && publicResult.posts.length) {
-        const success = { ok: true, posts: publicResult.posts, hasMore: publicResult.hasMore, page: pageNo, sinceId: publicResult.sinceId || "", public: true };
-        finishGuardedRequest("weibo", success);
-        return success;
-      }
-    } catch {
-      // Keep the original request error below when the public endpoint is unavailable.
     }
     const msg = String((error && error.message) || error);
     const failed = {
@@ -2137,30 +2217,54 @@ function uniquePublicUsers(platform, payload) {
   return Array.from(byId.values()).slice(0, 30);
 }
 
+const USER_SEARCH_CACHE_MS = 60 * 1000;
+const userSearchCache = new Map();
+
+function getCachedUserSearch(key) {
+  const hit = userSearchCache.get(key);
+  if (!hit) return null;
+  if (Date.now() - hit.at >= USER_SEARCH_CACHE_MS) {
+    userSearchCache.delete(key);
+    return null;
+  }
+  return hit.result;
+}
+
+function setCachedUserSearch(key, result) {
+  userSearchCache.set(key, { at: Date.now(), result });
+  if (userSearchCache.size > 100) {
+    const firstKey = userSearchCache.keys().next().value;
+    if (firstKey !== undefined) userSearchCache.delete(firstKey);
+  }
+}
+
 async function searchXueqiuUsers(query) {
   const q = String(query || "").trim();
   if (!q) return { ok: true, users: [] };
+  const cacheKey = "xueqiu:" + q.toLowerCase();
+  const cached = getCachedUserSearch(cacheKey);
+  if (cached) return cached;
   const paths = [
-    "/query/v1/old/search/user?u=-1&uuid=" +
-      Date.now() +
-      "&q=" +
-      encodeURIComponent(q) +
-      "&count=30&page=1&session_token=null",
-    "/users/search.json?q=" + encodeURIComponent(q) + "&count=30&page=1",
+    "/query/v1/old/search/user?u=-1&q=" + encodeURIComponent(q) + "&count=20&page=1",
+    "/users/search.json?q=" + encodeURIComponent(q) + "&count=20&page=1",
   ];
   let lastError = "SEARCH_FAILED";
   for (const path of paths) {
     try {
-      const data = await fetchXueqiuJson("https://xueqiu.com" + path + "&_=" + Date.now());
+      const data = await fetchXueqiuJson("https://xueqiu.com" + path, { sessionFallback: true });
       const users = uniquePublicUsers("xueqiu", data);
-      if (users.length) return { ok: true, users, public: true };
+      if (users.length) {
+        const okResult = { ok: true, users, public: true };
+        setCachedUserSearch(cacheKey, okResult);
+        return okResult;
+      }
       if (data && typeof data === "object" && !data.error_code) {
         return { ok: false, users: [], error: "NO_RESULTS" };
       }
       lastError = "NO_RESULTS";
     } catch (error) {
       lastError = String((error && error.message) || error).slice(0, 100);
-      if (error && error.platformPause) break;
+      if (error && (error.platformPause || error.needsLogin)) break;
     }
   }
   return { ok: false, users: [], error: lastError };
@@ -2169,25 +2273,39 @@ async function searchXueqiuUsers(query) {
 async function searchWeiboUsers(query) {
   const q = String(query || "").trim();
   if (!q) return { ok: true, users: [] };
-  const urls = [
+  const cacheKey = "weibo:" + q.toLowerCase();
+  const cached = getCachedUserSearch(cacheKey);
+  if (cached) return cached;
+  const mobileUrl =
     "https://m.weibo.cn/api/container/getIndex?containerid=100103type%3D3%26q%3D" +
-      encodeURIComponent(q) +
-      "&page_type=searchall",
-    "https://weibo.com/ajax/side/search?q=" + encodeURIComponent(q),
-  ];
+    encodeURIComponent(q) +
+    "&page_type=searchall";
+  const webUrl = "https://weibo.com/ajax/side/search?q=" + encodeURIComponent(q);
   let lastError = "SEARCH_FAILED";
-  for (const url of urls) {
+  const session =
+    typeof readWeiboSession === "function" ? await readWeiboSession().catch(() => null) : null;
+  // 优先走公开移动站搜索（带正确的 m.weibo.cn Referer 与 MWeibo-Pwa 头）；已登录时再尝试网页侧栏搜索。
+  const attempts = [
+    () => fetchWeiboMobileJson(mobileUrl),
+    ...(session && session.status === "logged-in" ? [() => fetchWeiboJson(webUrl, "https://weibo.com/")] : []),
+  ];
+  for (const run of attempts) {
     try {
-      const data = await fetchWeiboJson(url, "https://weibo.com/");
+      const data = await run();
       const users = uniquePublicUsers("weibo", data);
-      if (users.length) return { ok: true, users, public: true };
+      if (users.length) {
+        const okResult = { ok: true, users, public: true };
+        setCachedUserSearch(cacheKey, okResult);
+        return okResult;
+      }
       if (data && Number(data.ok) === 1) {
         return { ok: false, users: [], error: "NO_RESULTS" };
       }
-      lastError = "NO_RESULTS";
+      lastError = Number(data && data.ok) === -100 ? "微博搜索暂时受限，请稍后重试或粘贴主页链接" : "NO_RESULTS";
     } catch (error) {
       lastError = String((error && error.message) || error).slice(0, 100);
       if (error && error.platformPause) break;
+      if (/HTTP (?:403|429)/i.test(lastError)) break;
     }
   }
   return { ok: false, users: [], error: lastError };
@@ -2282,15 +2400,15 @@ function xUserIdFromCookies(cookies) {
 }
 
 function xApiHeaders(cookies) {
-  const header = ["auth_token", "ct0", "twid"]
-    .filter((name) => cookies[name])
-    .map((name) => name + "=" + cookies[name])
-    .join("; ");
-  return {
+  const headers = {
     Accept: "application/json",
     Authorization: "Bearer " + X_WEB_BEARER,
     Referer: "https://x.com/following",
+    "x-twitter-active-user": "yes",
+    "x-twitter-auth-type": "OAuth2Session",
   };
+  if (cookies && cookies.ct0) headers["x-csrf-token"] = String(cookies.ct0);
+  return headers;
 }
 
 async function xApiGet(cookies, url) {
@@ -2303,7 +2421,7 @@ async function xApiGet(cookies, url) {
   const guarded = await runGuardedPlatformRequest("x-account", parsed.href, async () => {
     const response = await fetch(parsed.href, {
       cache: "no-store",
-      credentials: "omit",
+      credentials: "include",
       headers: xApiHeaders(cookies),
     });
     const text = await response.text();
@@ -2904,57 +3022,53 @@ async function createTemporaryXueqiuTab() {
 }
 
 async function fetchXueqiuJsonWithPageSession(url) {
-  let tab = await findXueqiuTab();
-  const temporary = !tab || !tab.id || tab.discarded;
-  if (temporary) tab = await createTemporaryXueqiuTab();
-  try {
-    const [{ result, error } = {}] = await chrome.scripting.executeScript({
-      target: { tabId: tab.id },
-      world: "MAIN",
-      func: async (requestUrl) => {
+  // 仅复用已打开的雪球标签页，绝不后台偷开临时标签页，降低风控风险。
+  const tab = await findXueqiuTab();
+  if (!tab || !tab.id || tab.discarded) throw new Error("XUEQIU_SESSION_REQUIRED");
+  const [{ result, error } = {}] = await chrome.scripting.executeScript({
+    target: { tabId: tab.id },
+    world: "MAIN",
+    func: async (requestUrl) => {
+      try {
+        const current = new URL(location.href);
+        const requested = new URL(requestUrl);
+        if (
+          current.protocol !== "https:" ||
+          !/(^|\.)xueqiu\.com$/i.test(current.hostname) ||
+          requested.protocol !== "https:" ||
+          !/(^|\.)xueqiu\.com$/i.test(requested.hostname)
+        ) return { __error: "XUEQIU_URL_NOT_ALLOWED" };
+        // Keep the request same-origin so the logged-in page session is used without CORS.
+        const sameOriginUrl = new URL(requested.pathname + requested.search, current.origin).href;
+        const response = await fetch(sameOriginUrl, {
+          credentials: "include",
+          cache: "no-store",
+          headers: {
+            Accept: "application/json, text/plain, */*",
+            "X-Requested-With": "XMLHttpRequest",
+          },
+        });
+        const text = await response.text();
+        let data;
         try {
-          const current = new URL(location.href);
-          const requested = new URL(requestUrl);
-          if (
-            current.protocol !== "https:" ||
-            !/(^|\.)xueqiu\.com$/i.test(current.hostname) ||
-            requested.protocol !== "https:" ||
-            !/(^|\.)xueqiu\.com$/i.test(requested.hostname)
-          ) return { __error: "XUEQIU_URL_NOT_ALLOWED" };
-          // Keep the request same-origin so the logged-in page session is used without CORS.
-          const sameOriginUrl = new URL(requested.pathname + requested.search, current.origin).href;
-          const response = await fetch(sameOriginUrl, {
-            credentials: "include",
-            cache: "no-store",
-            headers: {
-              Accept: "application/json, text/plain, */*",
-              "X-Requested-With": "XMLHttpRequest",
-            },
-          });
-          const text = await response.text();
-          let data;
-          try {
-            data = JSON.parse(text);
-          } catch {
-            return { __error: response.ok ? "NON_JSON" : "HTTP " + response.status };
-          }
-          if (Number(data && data.error_code) === 400016)
-            return { __error: "XUEQIU_SESSION_REQUIRED" };
-          if (!response.ok) return { __error: "HTTP " + response.status };
-          return { data };
-        } catch (requestError) {
-          return { __error: String((requestError && requestError.message) || requestError) };
+          data = JSON.parse(text);
+        } catch {
+          return { __error: response.ok ? "NON_JSON" : "HTTP " + response.status };
         }
-      },
-      args: [String(url)],
-    });
-    if (error) throw new Error(String(error.message || error));
-    if (!result || result.__error)
-      throw new Error((result && result.__error) || "XUEQIU_TAB_REQUEST_FAILED");
-    return result.data;
-  } finally {
-    if (temporary && tab && tab.id) await closeTemporaryXueqiuTab(tab.id);
-  }
+        if (Number(data && data.error_code) === 400016)
+          return { __error: "XUEQIU_SESSION_REQUIRED" };
+        if (!response.ok) return { __error: "HTTP " + response.status };
+        return { data };
+      } catch (requestError) {
+        return { __error: String((requestError && requestError.message) || requestError) };
+      }
+    },
+    args: [String(url)],
+  });
+  if (error) throw new Error(String(error.message || error));
+  if (!result || result.__error)
+    throw new Error((result && result.__error) || "XUEQIU_TAB_REQUEST_FAILED");
+  return result.data;
 }
 
 async function fetchXueqiuJson(url, opts) {
@@ -3004,6 +3118,15 @@ async function fetchXueqiuJson(url, opts) {
         throw Object.assign(new Error("请先登录雪球后重试"), { needsLogin: true });
       }
       if (sessionFallback && Number(data && data.error_code) === 400016) {
+        // 未登录雪球时不再带 Cookie 重试或注入标签页，避免连环发请求触发风控。
+        if (typeof readSession === "function") {
+          const session = await readSession().catch(() => null);
+          if (session && session.status !== "logged-in") {
+            throw Object.assign(new Error("雪球公开接口暂时受限，请稍后重试或登录雪球后再试"), {
+              needsLogin: true,
+            });
+          }
+        }
         let sessionResponse;
         try {
           sessionResponse = await fetch(parsed.href, {
@@ -3250,7 +3373,7 @@ async function fetchFollowingBackground(uid, force) {
     if (activePause && activePause.until > Date.now())
       return { list: [], notes, fetched, platformPause: true, retryAfterMs: activePause.until - Date.now() };
     const all = new Map();
-    for (let page = 1; page <= 12; page++) {
+    for (let page = 1; page <= 3; page++) {
       const activePause = guardedRequestBackoff.get("xueqiu");
       if (activePause && activePause.until > Date.now())
         return {
@@ -3260,9 +3383,9 @@ async function fetchFollowingBackground(uid, force) {
           platformPause: true,
           retryAfterMs: activePause.until - Date.now(),
         };
-      const url = route.build(encodeURIComponent(uid), page) + "&_=" + Date.now();
+      const url = route.build(encodeURIComponent(uid), page);
       try {
-        const data = await fetchXueqiuJson(url);
+        const data = await fetchXueqiuJson(url, { sessionFallback: true });
         fetched = true;
         if (data.error_code || data.error_description) {
           const apiError = String(data.error_description || data.error_code);
@@ -5671,13 +5794,69 @@ function registerRuntimeMessageListener() {
         sendResponse({ ok: true, users: [] });
         return true;
       }
-      const url =
-        "https://api.fxtwitter.com/2/search/users?q=" + encodeURIComponent(q) + "&count=15";
-      fetch(url, { cache: "no-store" })
-        .then((response) => response.json())
-        .then((json) => {
+      const cacheKey = "x:" + q.toLowerCase();
+      const cached = getCachedUserSearch(cacheKey);
+      if (cached) {
+        sendResponse(cached);
+        return true;
+      }
+      const safeJson = async (response) => {
+        if (!response || !response.ok) return null;
+        const text = await response.text();
+        if (!text || /^\s*</.test(text)) return null;
+        try {
+          return JSON.parse(text);
+        } catch {
+          return null;
+        }
+      };
+      const fetchProfileByHandle = async (handle) => {
+        const profileRes = await fetch(
+          "https://api.fxtwitter.com/2/profile/" + encodeURIComponent(handle),
+          { cache: "no-store" },
+        );
+        const profileJson = await safeJson(profileRes);
+        const user = profileJson && (profileJson.user || profileJson.profile);
+        if (profileJson && profileJson.code === 200 && user) {
+          return {
+            platform: "x",
+            id: handle,
+            name: String(user.name || handle),
+            avatar: String(user.avatar_url || "")
+              .replace(/^http:\/\//i, "https://")
+              .replace("_normal", "_bigger")
+              .slice(0, 500),
+            followers: Number(user.followers) || 0,
+            verified: !!user.verified,
+          };
+        }
+        return null;
+      };
+      (async () => {
+        const parsed = await parseSourceInput(q).catch(() => null);
+        const directHandle =
+          parsed && parsed.platform === "x" && parsed.id
+            ? String(parsed.id).toLowerCase()
+            : /^[a-z0-9_]{1,15}$/i.test(q.replace(/^@/, "").trim())
+              ? q.replace(/^@/, "").trim().toLowerCase()
+              : "";
+        // 如果用户输入的是完整 X 主页链接，直接查 profile，无需先打 search 接口。
+        if (directHandle && /^https?:\/\//i.test(q)) {
+          const profileUser = await fetchProfileByHandle(directHandle);
+          const out = profileUser
+            ? { ok: true, users: [profileUser], public: true }
+            : { ok: false, users: [], error: "NO_RESULTS" };
+          if (out.ok) setCachedUserSearch(cacheKey, out);
+          sendResponse(out);
+          return;
+        }
+        let users = [];
+        try {
+          const url =
+            "https://api.fxtwitter.com/2/search/users?q=" + encodeURIComponent(q) + "&count=15";
+          const json = await safeJson(await fetch(url, { cache: "no-store" }));
           const raw = Array.isArray(json?.results) ? json.results : [];
-          const users = raw
+          users = raw
             .map((user) => ({
               platform: "x",
               id: String(user.screen_name || "").toLowerCase(),
@@ -5691,44 +5870,28 @@ function registerRuntimeMessageListener() {
               description: String(user.description || "").slice(0, 80),
             }))
             .filter((user) => user.id);
-          if (json && json.code === 200 && users.length) {
-            sendResponse({ ok: true, users });
+        } catch {
+          users = [];
+        }
+        if (users.length) {
+          const out = { ok: true, users };
+          setCachedUserSearch(cacheKey, out);
+          sendResponse(out);
+          return;
+        }
+        if (directHandle) {
+          const profileUser = await fetchProfileByHandle(directHandle);
+          if (profileUser) {
+            const out = { ok: true, users: [profileUser], public: true };
+            setCachedUserSearch(cacheKey, out);
+            sendResponse(out);
             return;
           }
-          const handle = q.replace(/^@/, "").trim().toLowerCase();
-          if (/^[a-z0-9_]{1,15}$/.test(handle)) {
-            return fetch("https://api.fxtwitter.com/2/profile/" + encodeURIComponent(handle), {
-              cache: "no-store",
-            })
-              .then((profileResponse) => profileResponse.json())
-              .then((profileJson) => {
-                const user = profileJson && (profileJson.user || profileJson.profile);
-                const profileUser =
-                  profileJson && profileJson.code === 200 && user
-                    ? {
-                        platform: "x",
-                        id: handle,
-                        name: String(user.name || handle),
-                        avatar: String(user.avatar_url || "")
-                          .replace(/^http:\/\//i, "https://")
-                          .replace("_normal", "_bigger")
-                          .slice(0, 500),
-                        followers: Number(user.followers) || 0,
-                        verified: !!user.verified,
-                      }
-                    : null;
-                sendResponse(
-                  profileUser
-                    ? { ok: true, users: [profileUser], public: true }
-                    : { ok: false, users: [], error: "NO_RESULTS" },
-                );
-              });
-          }
-          sendResponse({ ok: false, users: [], error: "NO_RESULTS" });
-        })
-        .catch((error) =>
-          sendResponse({ ok: false, users: [], error: String((error && error.message) || error) }),
-        );
+        }
+        sendResponse({ ok: false, users: [], error: "X 搜索暂不可用，可直接输入 @用户名或粘贴主页链接" });
+      })().catch(() =>
+        sendResponse({ ok: false, users: [], error: "X 搜索暂不可用，可直接输入 @用户名或粘贴主页链接" }),
+      );
       return true;
     }
 

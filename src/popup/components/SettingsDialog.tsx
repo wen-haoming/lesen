@@ -34,7 +34,7 @@ import { PRODUCT_DISPLAY_NAME } from "@/lib/product-brand";
 /** 分段开关采用凹槽底轨 + 浮起卡片胶囊，不用大块饱和主题色涂满按钮。 */
 const segmentedTrackClass = "grid gap-1 rounded-[9px] border border-border/70 bg-muted p-[3px]";
 const segmentedItemBaseClass =
-  "h-[26px] rounded-[6px] border border-transparent px-0.5 text-[10.5px] font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring";
+  "h-[26px] rounded-[6px] border border-transparent px-0.5 text-[10.5px] font-medium text-muted-foreground transition-[color,background-color,border-color,transform] duration-[150ms] ease-[var(--ease-out)] hover:text-foreground active:scale-[0.98] motion-reduce:active:scale-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring";
 const segmentedItemActiveClass =
   "border-border bg-card font-semibold text-foreground dark:border-input dark:bg-secondary";
 

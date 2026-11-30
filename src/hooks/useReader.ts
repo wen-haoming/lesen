@@ -218,6 +218,8 @@ export function useReader() {
   // 滚动容器在触底时会连续派发多个 scroll 事件；按“来源 + 页码 + 游标”去重，
   // 确保同一页只发一次请求，等分页状态真正前进后才允许下一页。
   const loadMoreRequested = useRef(new Set<string>());
+  // 单源翻页失败后的冷却时间戳，避免触底滚动时对失败源无限重试。
+  const loadMoreFailedAtRef = useRef(new Map<string, number>());
   const refreshLockRef = useRef(false);
   const queuedRefreshRef = useRef<RefreshOptions | null>(null);
   const refreshRunnerRef = useRef<((opts?: RefreshOptions) => Promise<void>) | null>(null);
@@ -678,6 +680,7 @@ export function useReader() {
       setState((s) => ({ ...s, refreshing: true, notice: "", loadingMore: false }));
       loadMorePending.current.clear();
       loadMoreRequested.current.clear();
+      loadMoreFailedAtRef.current.clear();
       try {
         if (all || (opts?.feedKeys && keys.length > 1)) {
           // 按平台分组并行推进，同平台内串行配合后台令牌桶节流；仅在真实平台风控暂停（platformPause）时中止该平台。
@@ -1466,6 +1469,7 @@ export function useReader() {
 
   const maybeLoadMore = useCallback(
     async (opts?: { feedKeys?: string[] }) => {
+      if (loadMorePending.current.size > 0 || refreshLockRef.current) return;
       const scopedKeys = (
         opts?.feedKeys ?? (isAllFeed ? feedList.map((p) => p.key) : [activeFeedKey])
       ).filter((candidate) => Boolean(candidate) && isSupportedPlatform(parseFeedKey(candidate).platform));
@@ -1490,7 +1494,10 @@ export function useReader() {
         }));
         void storageSet({ timelinePaging: merged });
       };
-      const targets = scopedKeys.filter((key) => {
+      const now = Date.now();
+      const eligibleTargets = scopedKeys.filter((key) => {
+        const failedAt = loadMoreFailedAtRef.current.get(key) || 0;
+        if (failedAt > 0 && now - failedAt < 60_000) return false;
         const paging = timelinePagingRef.current[key];
         const page = (paging?.page || 1) + 1;
         const cursor = String(paging?.cursor || "");
@@ -1501,6 +1508,8 @@ export function useReader() {
           !loadMoreRequested.current.has(requestKey)
         );
       });
+      // 全部时间线触底时每次最多推进 3 个源，避免一次触底触发十几个源的突发请求。
+      const targets = isAllFeed && !opts?.feedKeys ? eligibleTargets.slice(0, 3) : eligibleTargets;
       if (!targets.length) return;
       setState((s) => ({ ...s, loadingMore: true }));
       for (const key of targets) loadMorePending.current.add(key);
@@ -1556,12 +1565,15 @@ export function useReader() {
               cursor: String(response.cursor || ""),
             };
             commitPaging(key, nextPaging);
+            loadMoreFailedAtRef.current.delete(key);
             loadMorePending.current.delete(key);
           } else {
+            loadMoreFailedAtRef.current.set(key, Date.now());
             loadMorePending.current.delete(key);
             loadMoreRequested.current.delete(requestKey);
           }
         } catch {
+          loadMoreFailedAtRef.current.set(key, Date.now());
           loadMorePending.current.delete(key);
           loadMoreRequested.current.delete(requestKey);
         }
@@ -2111,6 +2123,7 @@ export function useReader() {
     syncLabel,
     countLabel,
     ready,
+    shellReady,
     showLogin,
     selectFeed,
     refresh,

@@ -1,6 +1,7 @@
 import { createContext, lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Input } from "@/components/ui/input";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Toaster } from "@/components/ui/sonner";
 import { mergeAppearance, resolveColorScheme } from "@/lib/appearance";
 import { FEED_ALL, feedKey } from "@/lib/config";
@@ -49,9 +50,10 @@ export function ReaderApp({ reader }: { reader: SharedReader }) {
   const [scrollToTopToken, setScrollToTopToken] = useState(0);
   const [squareRefreshing, setSquareRefreshing] = useState(false);
   const owlivoAuth = useOwlivoAccount(!reader.state.previewMode);
+  const hydrated = reader.shellReady !== false;
   const hasSources = reader.feedList.length > 0;
   const canPickSources = true;
-  const showHomeAddPanel = !hasSources && canPickSources;
+  const showHomeAddPanel = hydrated && !hasSources && canPickSources;
 
   useEffect(() => {
     if (reader.state.openAddDialog && hasSources) setAddOpen(true);
@@ -91,7 +93,7 @@ export function ReaderApp({ reader }: { reader: SharedReader }) {
 
   const activateFeed = useCallback(async (key: string) => {
     const currentKey = reader.isAllFeed ? FEED_ALL : reader.activeFeedKey;
-    if (key !== currentKey) await reader.selectFeed(key);
+    if (key !== currentKey) await reader.selectFeed(key, { skipLoad: true });
     else setScrollToTopToken((token) => token + 1);
     void reader.refresh({ maxAgeMs: 2 * 60 * 1000, feedKey: key });
   }, [reader.activeFeedKey, reader.isAllFeed, reader.refresh, reader.selectFeed]);
@@ -196,7 +198,20 @@ export function ReaderApp({ reader }: { reader: SharedReader }) {
           {reader.state.notice ? <Alert className="mx-4 mb-1 shrink-0 border-0 bg-muted/60 px-2.5 py-1 text-[10.5px] leading-[1.5] [&>svg]:hidden" role="status" aria-live="polite"><AlertDescription className="text-[10.5px] text-muted-foreground">{reader.state.notice}</AlertDescription></Alert> : null}
           <div aria-hidden="true" className="reader-chrome-fade pointer-events-none absolute inset-x-0 bottom-0 h-3 translate-y-full" />
         </div>
-        {showHomeAddPanel ? <AddSourcePanel active variant="page" {...pickerProps} onImportSubscriptions={importSubscriptions} onSelectSubscribed={(key) => void reader.selectFeed(key)} /> :
+        {!hydrated ? (
+          <div className="flex min-h-0 flex-1 flex-col gap-3 px-4 py-3" aria-busy="true" aria-label="正在加载订阅">
+            <div className="space-y-2 rounded-xl border border-border/60 bg-surface p-3">
+              <Skeleton className="h-3.5 w-28" />
+              <Skeleton className="h-3 w-full" />
+              <Skeleton className="h-3 w-4/5" />
+            </div>
+            <div className="space-y-2 rounded-xl border border-border/60 bg-surface p-3">
+              <Skeleton className="h-3.5 w-32" />
+              <Skeleton className="h-3 w-full" />
+              <Skeleton className="h-3 w-3/4" />
+            </div>
+          </div>
+        ) : showHomeAddPanel ? <AddSourcePanel active variant="page" {...pickerProps} onImportSubscriptions={importSubscriptions} onSelectSubscribed={(key) => void reader.selectFeed(key)} /> :
           <Timeline posts={reader.visiblePosts} feedList={reader.feedList} timelines={reader.state.timelines} activeFeedKey={reader.activeFeedKey} isAllFeed={reader.isAllFeed}
             query={reader.state.settings.query} density={reader.state.settings.density} translateEnabled={reader.state.settings.translateX !== false}
             showSingleSourceAvatars={reader.capabilities?.showSingleSourceAvatars === true}

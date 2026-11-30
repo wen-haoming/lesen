@@ -82,7 +82,7 @@ function OptionsMenu({
         {account ? (
           <button
             type="button"
-            className="group flex w-full items-center gap-2.5 rounded-[7px] px-2.5 py-2 text-left transition-colors hover:bg-accent focus-visible:bg-accent focus-visible:outline-none"
+            className="group flex w-full items-center gap-2.5 rounded-[7px] px-2.5 py-2 text-left transition-[background-color,transform] duration-[150ms] ease-[var(--ease-out)] hover:bg-accent active:scale-[0.98] motion-reduce:active:scale-100 focus-visible:bg-accent focus-visible:outline-none"
             title="管理账号与订阅同步"
             onClick={() => runAction(onOpenAccount)}
           >
@@ -116,14 +116,14 @@ function OptionsMenu({
               ) : null}
             </span>
             <ChevronRight
-              className="size-3.5 shrink-0 text-muted-foreground/70 transition-transform group-hover:translate-x-0.5 group-hover:text-foreground"
+              className="size-3.5 shrink-0 text-muted-foreground/70 transition-transform duration-150 ease-[var(--ease-out)] group-hover:translate-x-0.5 group-hover:text-foreground motion-reduce:transition-none"
               strokeWidth={1.75}
             />
           </button>
         ) : (
           <button
             type="button"
-            className="flex w-full items-center justify-between gap-2 rounded-[7px] px-2.5 py-2 text-left text-[12px] text-popover-foreground transition-colors hover:bg-accent focus-visible:bg-accent focus-visible:outline-none"
+            className="flex w-full items-center justify-between gap-2 rounded-[7px] px-2.5 py-2 text-left text-[12px] text-popover-foreground transition-[background-color,transform] duration-[150ms] ease-[var(--ease-out)] hover:bg-accent active:scale-[0.98] motion-reduce:active:scale-100 focus-visible:bg-accent focus-visible:outline-none"
             title="登录账号，可保存订阅数据并跨设备同步"
             onClick={() => runAction(onOpenAccount)}
           >
@@ -140,7 +140,7 @@ function OptionsMenu({
         {showOpenHome && onOpenHome ? (
           <button
             type="button"
-            className="flex w-full items-center gap-2.5 rounded-[7px] px-2.5 py-2 text-left text-[12px] text-popover-foreground transition-colors hover:bg-accent focus-visible:bg-accent focus-visible:outline-none"
+            className="flex w-full items-center gap-2.5 rounded-[7px] px-2.5 py-2 text-left text-[12px] text-popover-foreground transition-[background-color,transform] duration-[150ms] ease-[var(--ease-out)] hover:bg-accent active:scale-[0.98] motion-reduce:active:scale-100 focus-visible:bg-accent focus-visible:outline-none"
             onClick={() => runAction(onOpenHome)}
           >
             <Columns3 className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} />
@@ -151,7 +151,7 @@ function OptionsMenu({
         {showSwitchSurface && onSwitchSurface ? (
           <button
             type="button"
-            className="flex w-full items-center gap-2.5 rounded-[7px] px-2.5 py-2 text-left text-[12px] text-popover-foreground transition-colors hover:bg-accent focus-visible:bg-accent focus-visible:outline-none"
+            className="flex w-full items-center gap-2.5 rounded-[7px] px-2.5 py-2 text-left text-[12px] text-popover-foreground transition-[background-color,transform] duration-[150ms] ease-[var(--ease-out)] hover:bg-accent active:scale-[0.98] motion-reduce:active:scale-100 focus-visible:bg-accent focus-visible:outline-none"
             onClick={() => runAction(onSwitchSurface)}
           >
             {surfaceCopy.toPopup ? (

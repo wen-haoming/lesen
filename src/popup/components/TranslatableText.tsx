@@ -134,19 +134,19 @@ export function TranslatableText({
   const showMeta = eligible && (loading || hasTranslation);
 
   return (
-    <div className={cn("min-w-0", density === "compact" ? "mt-1" : density === "spacious" ? "mt-2.5" : "mt-1.5")}>
+    <div className={cn("min-w-0", density === "compact" ? "mt-1" : density === "spacious" ? "mt-2" : "mt-1.5")}>
       {showMeta ? (
-        <div className="mb-1.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10.5px] tracking-[0.02em] text-muted-foreground/80">
+        <div className="mb-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10.5px] tracking-[0.01em] text-muted-foreground/70">
           <span className="inline-flex items-center gap-1">
-            <Languages className="size-[11px] shrink-0 opacity-70" aria-hidden />
-            {loading && !hasTranslation ? "正在翻译…" : "翻译自 英语"}
+            <Languages className="size-[10.5px] shrink-0 opacity-65" aria-hidden />
+            {loading && !hasTranslation ? "正在翻译…" : "译自英语"}
           </span>
           {hasTranslation ? (
             <Button
               type="button"
               variant="ghost"
               size="sm"
-              className="h-auto px-0 text-[10.5px] font-medium text-primary hover:bg-transparent hover:text-primary/85"
+              className="h-auto px-0 text-[10.5px] font-medium text-primary/85 hover:bg-transparent hover:text-primary"
               onClick={(event) => {
                 event.stopPropagation();
                 setShowOriginal((v) => !v);

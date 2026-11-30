@@ -479,7 +479,7 @@ const HomeColumn = memo(function HomeColumn({
     <section
       ref={columnRef}
       className={cn(
-        "relative flex min-h-0 min-w-[280px] flex-col bg-background transition-[background-color,box-shadow] duration-150 ease-out",
+        "relative flex min-h-0 min-w-[280px] flex-col bg-background transition-colors duration-150 ease-[var(--ease-out)]",
         !last && "border-r border-border/70",
         dragged &&
           "z-20 bg-primary/[0.03] ring-1 ring-inset ring-primary/45 shadow-[0_8px_28px_-12px_rgba(0,0,0,0.22)]",
@@ -550,7 +550,7 @@ const HomeColumn = memo(function HomeColumn({
               key={person.key}
               type="button"
               className={cn(
-                "size-6 shrink-0 rounded-full p-0.5 transition-transform hover:scale-105",
+                "size-6 shrink-0 rounded-full p-0.5 transition-transform duration-150 ease-[var(--ease-out)] hover:scale-105 active:scale-95 motion-reduce:transition-none",
                 selectedFeedKey === person.key &&
                   "ring-2 ring-primary ring-offset-1 ring-offset-background",
               )}

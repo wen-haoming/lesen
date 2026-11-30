@@ -65,64 +65,70 @@
 :root {
   --popup-h: 620px;
   --radius: 0.5rem;
+  /* Emil Kowalski 推荐的自定义缓动曲线，替代偏软的 CSS 内置 ease-out */
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
   /*
     默认 = 砚灰（Readwise Crisp / Reeder 纸感冷白 + 碳黑墨水 + 钴蓝点缀）。
     六套阅读配色完整 token 见下方 html[data-theme] 块；此处保证首帧不闪色。
   */
-  --rail: #f1f3f6;
-  --rail-foreground: #16191e;
-  --rail-muted: #555e6b;
-  --rail-border: #e2e6ec;
-  --background: #f8f9fb;
-  --foreground: #16191e;
+  --rail: #f3f5f7;
+  --rail-foreground: #14171a;
+  --rail-muted: #6e7781;
+  --rail-border: #eaedf1;
+  --background: #fafbfc;
+  --foreground: #14171a;
   --card: #ffffff;
-  --card-foreground: #16191e;
+  --card-foreground: #14171a;
   --popover: #ffffff;
-  --popover-foreground: #16191e;
-  --primary: #2457b2;
+  --popover-foreground: #14171a;
+  --primary: #1d5fd6;
   --primary-foreground: #ffffff;
-  --secondary: #edf0f5;
-  --secondary-foreground: #1e242c;
-  --muted: #eff2f6;
-  --muted-foreground: #555e6b;
-  --accent: #eaeff5;
-  --accent-foreground: #16191e;
-  --destructive: #b9382c;
+  --secondary: #eff2f5;
+  --secondary-foreground: #1f2328;
+  --muted: #f2f4f7;
+  --muted-foreground: #6e7781;
+  --accent: #edf1f6;
+  --accent-foreground: #14171a;
+  --destructive: #c4372c;
   --destructive-foreground: #ffffff;
-  --border: #e2e6ec;
-  --input: #d8dde6;
-  --ring: #2457b2;
+  --border: #eaedf1;
+  --input: #dce1e8;
+  --ring: #1d5fd6;
   /*
-    阅读向字体栈与整体尺寸：默认系统黑体 + 标准档。
-    字体由 html[data-font] 切换（仅用本机免费/系统字体，不拉外网）；
+    阅读向字体栈与整体尺寸：西文数字优先 SF Pro，中文自然衔接苹方/冬青黑体；
+    字体由 html[data-font] 切换（仅用本机系统/开源字体）；
     尺寸由 html[data-size] 缩放正文、元信息与基础 UI。
   */
   --font-sans-stack:
-    "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI", "Microsoft YaHei", -apple-system,
-    BlinkMacSystemFont, "Noto Sans SC", "Noto Sans CJK SC", system-ui, sans-serif;
+    -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB",
+    "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans SC", "Noto Sans CJK SC", system-ui,
+    sans-serif;
   --ui-size: 12px;
-  --author-size: 13px;
+  --author-size: 13.5px;
   --meta-size: 11px;
   --badge-size: 10px;
-  --reading-size: 14px;
-  --reading-leading: 1.76;
-  --reading-tracking: 0.008em;
-  --reading-size-compact: 13px;
-  --reading-leading-compact: 1.68;
-  --reading-size-spacious: 15px;
-  --reading-leading-spacious: 1.84;
+  --reading-size: 14.5px;
+  --reading-leading: 1.68;
+  --reading-tracking: 0.005em;
+  --reading-size-compact: 13.5px;
+  --reading-leading-compact: 1.6;
+  --reading-size-spacious: 15.5px;
+  --reading-leading-spacious: 1.76;
 }
 
-/* 阅读字体：优先本机免费开源字体，再回退系统黑体/宋体/楷体 */
+/* 阅读字体：西文数字优先 SF Pro，中文衔接本机苹方/冬青/开源字体 */
 html[data-font="system"] {
   --font-sans-stack:
-    "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI", "Microsoft YaHei", -apple-system,
-    BlinkMacSystemFont, "Noto Sans SC", "Noto Sans CJK SC", system-ui, sans-serif;
+    -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB",
+    "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans SC", "Noto Sans CJK SC", system-ui,
+    sans-serif;
 }
 html[data-font="sans"] {
   --font-sans-stack:
-    "PingFang SC", "Hiragino Sans GB", "Source Han Sans SC", "Noto Sans SC", "Noto Sans CJK SC",
-    "Microsoft YaHei UI", "Microsoft YaHei", "WenQuanYi Micro Hei", system-ui, sans-serif;
+    -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB",
+    "Source Han Sans SC", "Noto Sans SC", "Noto Sans CJK SC", "Microsoft YaHei UI",
+    "Microsoft YaHei", "WenQuanYi Micro Hei", system-ui, sans-serif;
 }
 html[data-font="serif"] {
   --font-sans-stack:
@@ -160,16 +166,16 @@ html[data-size="sm"] {
 }
 html[data-size="md"] {
   --ui-size: 12px;
-  --author-size: 13px;
+  --author-size: 13.5px;
   --meta-size: 11px;
   --badge-size: 10px;
-  --reading-size: 14px;
-  --reading-leading: 1.76;
-  --reading-tracking: 0.008em;
-  --reading-size-compact: 13px;
-  --reading-leading-compact: 1.68;
-  --reading-size-spacious: 15px;
-  --reading-leading-spacious: 1.84;
+  --reading-size: 14.5px;
+  --reading-leading: 1.68;
+  --reading-tracking: 0.005em;
+  --reading-size-compact: 13.5px;
+  --reading-leading-compact: 1.6;
+  --reading-size-spacious: 15.5px;
+  --reading-leading-spacious: 1.76;
 }
 html[data-size="lg"] {
   --ui-size: 13px;
@@ -223,52 +229,52 @@ html[data-size="xl"] {
 
 /* A · 砚灰（Readwise Crisp / Reeder）：清透冷白纸面 + 碳素墨 + 钴蓝点缀 */
 html[data-theme="graphite"] {
-  --rail: #f1f3f6;
-  --rail-foreground: #16191e;
-  --rail-muted: #555e6b;
-  --rail-border: #e2e6ec;
-  --background: #f8f9fb;
-  --foreground: #16191e;
+  --rail: #f3f5f7;
+  --rail-foreground: #14171a;
+  --rail-muted: #6e7781;
+  --rail-border: #eaedf1;
+  --background: #fafbfc;
+  --foreground: #14171a;
   --card: #ffffff;
-  --card-foreground: #16191e;
+  --card-foreground: #14171a;
   --popover: #ffffff;
-  --popover-foreground: #16191e;
-  --primary: #2457b2;
+  --popover-foreground: #14171a;
+  --primary: #1d5fd6;
   --primary-foreground: #ffffff;
-  --secondary: #edf0f5;
-  --secondary-foreground: #1e242c;
-  --muted: #eff2f6;
-  --muted-foreground: #555e6b;
-  --accent: #eaeff5;
-  --accent-foreground: #16191e;
-  --border: #e2e6ec;
-  --input: #d8dde6;
-  --ring: #2457b2;
+  --secondary: #eff2f5;
+  --secondary-foreground: #1f2328;
+  --muted: #f2f4f7;
+  --muted-foreground: #6e7781;
+  --accent: #edf1f6;
+  --accent-foreground: #14171a;
+  --border: #eaedf1;
+  --input: #dce1e8;
+  --ring: #1d5fd6;
 }
 
 /* A · 砚灰深色：曜石暗板 + 银白柔墨 + 晴空钴蓝 */
 html[data-theme="graphite"].dark {
-  --rail: #101215;
-  --rail-foreground: #e2e5ec;
-  --rail-muted: #9098a6;
-  --rail-border: #22262e;
-  --background: #14161a;
-  --foreground: #e2e5ec;
-  --card: #1c1f25;
-  --card-foreground: #e2e5ec;
-  --popover: #1f232a;
-  --popover-foreground: #e2e5ec;
-  --primary: #6a9cf0;
-  --primary-foreground: #101622;
-  --secondary: #282d36;
-  --secondary-foreground: #e2e5ec;
-  --muted: #181b20;
-  --muted-foreground: #9098a6;
-  --accent: #252a33;
-  --accent-foreground: #ebeef4;
-  --border: #272c35;
-  --input: #343a46;
-  --ring: #6a9cf0;
+  --rail: #0d0f12;
+  --rail-foreground: #e6e8ec;
+  --rail-muted: #8b949e;
+  --rail-border: #1e232a;
+  --background: #111317;
+  --foreground: #e6e8ec;
+  --card: #181b21;
+  --card-foreground: #e6e8ec;
+  --popover: #1c2027;
+  --popover-foreground: #e6e8ec;
+  --primary: #6aa2f8;
+  --primary-foreground: #0e1420;
+  --secondary: #232831;
+  --secondary-foreground: #e6e8ec;
+  --muted: #16191e;
+  --muted-foreground: #8b949e;
+  --accent: #21262f;
+  --accent-foreground: #eef0f4;
+  --border: #242931;
+  --input: #303742;
+  --ring: #6aa2f8;
 }
 
 /* B · 宣纸（Steph Ango Flexoki）：棉宣微暖底 + 松烟墨 + 朱砂印泥 */
@@ -698,11 +704,11 @@ html[data-theme="clay"].dark {
     background: color-mix(in oklab, var(--muted-foreground) 44%, transparent);
   }
 
-  /* 切换信息源：列表左右滑入 */
+  /* 切换信息源：短距离快收尾滑入（高频切换需利落） */
   @keyframes feed-slide-from-right {
     from {
       opacity: 0;
-      transform: translateX(16px);
+      transform: translateX(10px);
     }
     to {
       opacity: 1;
@@ -712,18 +718,26 @@ html[data-theme="clay"].dark {
   @keyframes feed-slide-from-left {
     from {
       opacity: 0;
-      transform: translateX(-16px);
+      transform: translateX(-10px);
     }
     to {
       opacity: 1;
       transform: translateX(0);
     }
   }
+  @keyframes feed-fade-in {
+    from {
+      opacity: 0;
+    }
+    to {
+      opacity: 1;
+    }
+  }
   .feed-slide-from-right {
-    animation: feed-slide-from-right 220ms ease-out;
+    animation: feed-slide-from-right 180ms var(--ease-out);
   }
   .feed-slide-from-left {
-    animation: feed-slide-from-left 220ms ease-out;
+    animation: feed-slide-from-left 180ms var(--ease-out);
   }
 
   /* 顶部更新胶囊：从顶栏下沿落下，提示有新内容可回到最新 */
@@ -738,11 +752,20 @@ html[data-theme="clay"].dark {
     }
   }
   .fresh-cue {
-    animation: fresh-cue-in 180ms cubic-bezier(0.16, 1, 0.3, 1);
+    animation: fresh-cue-in 180ms var(--ease-out);
+    transition: opacity 150ms ease, scale 140ms var(--ease-out);
+  }
+  .fresh-cue:active {
+    scale: 0.97;
   }
   @media (prefers-reduced-motion: reduce) {
+    .feed-slide-from-right,
+    .feed-slide-from-left,
     .fresh-cue {
-      animation: none;
+      animation: feed-fade-in 140ms ease;
+    }
+    .fresh-cue:active {
+      scale: 1;
     }
   }
 
@@ -786,7 +809,6 @@ html[data-theme="clay"].dark {
   }
   .picker-tabs [data-slot="tabs-trigger"] svg {
     filter: grayscale(1);
-    transition: filter 140ms ease;
   }
 
   /* 行分隔线通栏整行；跟随主题纸张边线柔和过渡，不抢正文视线 */
@@ -796,11 +818,11 @@ html[data-theme="clay"].dark {
   .row-hairline::after {
     content: "";
     position: absolute;
-    left: 0;
-    right: 0;
+    left: 16px;
+    right: 16px;
     bottom: 0;
     height: 1px;
-    background: color-mix(in oklab, var(--border) 78%, transparent);
+    background: color-mix(in oklab, var(--border) 72%, transparent);
   }
   .row-hairline:last-child::after {
     display: none;

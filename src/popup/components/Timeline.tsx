@@ -111,15 +111,15 @@ function QuoteBlock({
 }) {
   const deleted = !unavailable && !mediaUrls.length && looksDeletedPlaceholder(text);
   return (
-    <div className="mt-2.5 border-l-2 border-primary/35 pl-3">
+    <div className="mt-2.5 rounded-lg border border-border/60 border-l-2 border-l-primary/35 bg-foreground/[0.025] px-3 py-2">
       {unavailable || deleted ? (
-        <p className="text-[11px] tracking-[0.02em] text-muted-foreground/80">
+        <p className="text-[11px] tracking-[0.015em] text-muted-foreground/75">
           {deleted ? text : "原帖内容暂不可用"}
         </p>
       ) : (
         <>
           {authorName ? (
-            <div className="text-[11.5px] font-medium tracking-[0.01em] text-foreground/85">
+            <div className="text-[11.5px] font-semibold tracking-[-0.005em] text-foreground/85">
               {authorName}
             </div>
           ) : null}
@@ -130,7 +130,7 @@ function QuoteBlock({
               density="compact"
               enabled={translateEnabled}
               clampLines={3}
-              className="!text-muted-foreground"
+              className="!text-foreground/75"
             />
           ) : null}
         </>
@@ -150,20 +150,20 @@ function QuoteBlock({
 /** 雪球转发链 `//@某人:`：从正文拆出，按「谁：说了什么」浅底分层，不再糊进正文 */
 function ForwardChain({ chain, query }: { chain: ChainEntry[]; query: string }) {
   return (
-    <div className="mt-2 rounded-[6px] bg-foreground/[0.035] px-2.5 py-1.5">
+    <div className="mt-2.5 rounded-lg border border-border/55 bg-foreground/[0.025] px-3 py-2">
       <Clamp
         lines={4}
         resetKey={chain.map((c) => c.name + c.text).join("|")}
         density="compact"
-        className="text-pretty-body break-words whitespace-pre-wrap select-text !text-muted-foreground"
+        className="text-pretty-body break-words whitespace-pre-wrap select-text !text-foreground/75"
       >
         {chain.map((entry, i) => (
-          <span key={i} className={cn("block", i > 0 && "mt-1")}>
-            <span className="font-medium text-foreground/85">{entry.name}</span>
+          <span key={i} className={cn("block", i > 0 && "mt-1.5")}>
+            <span className="font-semibold text-foreground/85">{entry.name}</span>
             {entry.replyTo ? (
               <span className="text-muted-foreground/75"> 回复 {entry.replyTo}</span>
             ) : null}
-            <span className="text-foreground/85">：</span>
+            <span className="text-foreground/80">：</span>
             <RichText text={entry.text} query={query} />
           </span>
         ))}
@@ -183,23 +183,23 @@ function Metrics({
   className?: string;
 }) {
   const items: Array<{ key: string; icon: ReactNode; value: number }> = [
-    { key: "reply", icon: <MessageCircle className="size-[12px]" />, value: post.replyCount },
-    { key: "repost", icon: <Repeat2 className="size-[12.5px]" />, value: post.retweetCount },
-    { key: "like", icon: <Heart className="size-[12px]" />, value: post.likeCount },
+    { key: "reply", icon: <MessageCircle className="size-[12.5px]" strokeWidth={1.75} />, value: post.replyCount },
+    { key: "repost", icon: <Repeat2 className="size-[13px]" strokeWidth={1.75} />, value: post.retweetCount },
+    { key: "like", icon: <Heart className="size-[12.5px]" strokeWidth={1.75} />, value: post.likeCount },
   ].filter((item) => item.value > 0);
 
   if (!items.length) return null;
   return (
     <div
       className={cn(
-        "tnum flex items-center gap-3.5 font-normal tracking-[0.02em] text-muted-foreground/80 text-[length:var(--meta-size,11px)]",
-        density === "compact" ? "mt-2" : density === "spacious" ? "mt-3.5" : "mt-2.5",
+        "tnum flex items-center gap-4 font-normal tracking-[0.01em] text-muted-foreground/65 transition-colors duration-150 group-hover:text-muted-foreground/90 text-[length:var(--meta-size,11px)]",
+        density === "compact" ? "mt-2" : density === "spacious" ? "mt-3" : "mt-2.5",
         className,
       )}
     >
       {items.map((item) => (
         <span key={item.key} className="inline-flex items-center gap-1">
-          <span className="text-muted-foreground/65">{item.icon}</span>
+          <span className="opacity-80">{item.icon}</span>
           {shortCount(item.value)}
         </span>
       ))}
@@ -213,13 +213,13 @@ function PlatformBadge({ platform, label }: { platform: string; label: string })
       ? "bg-[#e74b3c]"
       : platform === "xueqiu"
         ? "bg-[#3977c3]"
-        : "bg-foreground";
+        : "bg-foreground/80";
   return (
     <span
-      className="inline-flex shrink-0 items-center gap-1 rounded-full border border-border/70 bg-muted/45 px-1.5 py-0.5 font-medium tracking-[0.025em] text-muted-foreground text-[length:var(--badge-size,10px)]"
+      className="inline-flex shrink-0 items-center gap-1 rounded-full bg-foreground/[0.045] px-1.5 py-[1px] font-medium tracking-[0.015em] text-muted-foreground/85 text-[length:var(--badge-size,10px)]"
       title={`来源：${label}`}
     >
-      <span className={cn("size-1.5 rounded-full", dotClass)} aria-hidden="true" />
+      <span className={cn("size-[5px] rounded-full", dotClass)} aria-hidden="true" />
       {label}
     </span>
   );
@@ -377,8 +377,8 @@ function PostRow({
   return (
     <article
       className={cn(
-        "content-auto row-hairline group relative px-4 transition-colors duration-150 hover:bg-muted/45",
-        density === "compact" ? "py-3" : density === "spacious" ? "py-5" : "py-4",
+        "content-auto row-hairline group relative px-4 transition-colors duration-150 hover:bg-foreground/[0.018]",
+        density === "compact" ? "py-3" : density === "spacious" ? "py-5" : "py-[15px]",
       )}
       data-id={post.id}
       data-feed={post.feedKey}
@@ -388,19 +388,19 @@ function PostRow({
       data-anchor={anchorKey}
     >
       {showAvatar ? (
-        <div className="flex gap-2.5">
-          <span className="mt-[3px] size-8 shrink-0" aria-hidden="true">
+        <div className="flex gap-3">
+          <span className="mt-[2px] size-[34px] shrink-0" aria-hidden="true">
             <Avatar name={displayName} avatar={post.authorAvatar || person?.avatar} platform={platform} />
           </span>
           <div className="min-w-0 flex-1">
             {card.hint ? (
-              <div className="mb-1 flex items-center gap-1 text-[10px] tracking-[0.02em] text-muted-foreground/80">
+              <div className="mb-1 flex items-center gap-1 text-[10.5px] tracking-[0.01em] text-muted-foreground/75">
                 <Repeat2 className="size-[10.5px] shrink-0" />
                 <span className="truncate">{card.hint}</span>
               </div>
             ) : null}
             <div className="flex items-baseline gap-1.5">
-              <span className="truncate font-semibold tracking-[0.01em] text-foreground text-[length:var(--author-size,13px)]">
+              <span className="truncate font-semibold tracking-[-0.01em] text-foreground text-[length:var(--author-size,13.5px)]">
                 {displayName}
               </span>
               <PlatformBadge platform={platform} label={platformLabel} />
@@ -410,8 +410,8 @@ function PostRow({
               </span>
             </div>
             {card.replyLabel ? (
-              <div className="mt-1 flex items-center gap-1 text-[11px] font-normal tracking-[0.01em] text-muted-foreground/85">
-                <CornerUpLeft className="size-[11px] shrink-0 opacity-75" />
+              <div className="mt-0.5 flex items-center gap-1 text-[11px] font-normal tracking-[0.005em] text-muted-foreground/70">
+                <CornerUpLeft className="size-[10.5px] shrink-0 opacity-70" />
                 <span className="truncate">{card.replyLabel}</span>
               </div>
             ) : null}
@@ -1060,7 +1060,15 @@ export function Timeline({
           const el = event.currentTarget;
           if (el.clientHeight === 0) return;
           setScrollTop(el.scrollTop);
-          if (el.scrollHeight - el.scrollTop - el.clientHeight < 240) onScrollNearEnd();
+          if (
+            !loadingMore &&
+            !loadMoreDone &&
+            !refreshing &&
+            posts.length > 0 &&
+            el.scrollHeight - el.scrollTop - el.clientHeight < 240
+          ) {
+            onScrollNearEnd();
+          }
           if (flyingToTopRef.current || applyingAnchorRef.current || restoringRef.current || holdingPinRef.current || suppressJumpAckRef.current) {
             lastScrollRef.current = el.scrollTop;
             return;

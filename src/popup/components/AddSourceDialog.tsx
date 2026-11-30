@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { ChevronRight, RefreshCw, Search, X } from "lucide-react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -88,46 +89,79 @@ export type AddSourcePanelProps = {
   onDismiss?: () => void;
 };
 
+function dedupeCandidates<T extends Candidate>(items: T[]): T[] {
+  const seen = new Set<string>();
+  const out: T[] = [];
+  for (const item of items) {
+    const key = String(item.id || "").trim().toLowerCase();
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    out.push(item);
+  }
+  return out;
+}
+
 function sessionHint(status: string): string {
-  if (status === "checking") return "正在检测登录状态…";
+  if (status === "checking") return "检测登录中…";
   if (status === "logged-in") return "已登录";
   if (status === "logged-out") return "未登录";
   if (status === "error") return "检测失败";
-  return "状态未知";
+  return "免登录可用";
 }
 
 function FollowingList({
   search,
   onSearchChange,
+  onSearchSubmit,
   placeholder,
   searchLabel,
   listLabel,
   searchDisabled,
+  searching,
+  headerSlot,
   listClassName,
   children,
 }: {
   search: string;
   onSearchChange: (value: string) => void;
+  onSearchSubmit?: () => void;
   placeholder: string;
   searchLabel: string;
   listLabel: string;
   searchDisabled?: boolean;
+  searching?: boolean;
+  headerSlot?: ReactNode;
   listClassName?: string;
   children: ReactNode;
 }) {
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-1.5">
-      <Input
-        type="search"
-        value={search}
-        placeholder={placeholder}
-        aria-label={searchLabel}
-        spellCheck={false}
-        autoComplete="off"
-        disabled={searchDisabled}
-        className="shrink-0"
-        onChange={(event) => onSearchChange(event.target.value)}
-      />
+    <div className="flex min-h-0 flex-1 flex-col gap-2">
+      <div className="relative shrink-0">
+        <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
+        <Input
+          type="search"
+          value={search}
+          placeholder={placeholder}
+          aria-label={searchLabel}
+          spellCheck={false}
+          autoComplete="off"
+          disabled={searchDisabled}
+          className="pl-8 pr-16"
+          onChange={(event) => onSearchChange(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === "Enter") {
+              event.preventDefault();
+              onSearchSubmit?.();
+            }
+          }}
+        />
+        {searching ? (
+          <span className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-[10.5px] text-muted-foreground">
+            搜索中…
+          </span>
+        ) : null}
+      </div>
+      {headerSlot}
       <div
         role="listbox"
         aria-label={listLabel}
@@ -182,7 +216,7 @@ export function AddSourcePanel({
   onLoadXFollowing,
   onLoadWeiboFollowing,
   onLoginXueqiu,
-  onLoginX: _onLoginX,
+  onLoginX,
   onLoginWeibo,
   onRetry,
   onRefreshPlatform,
@@ -191,6 +225,7 @@ export function AddSourcePanel({
 }: AddSourcePanelProps) {
   const [tab, setTab] = useState<PickerPlatform>(fallbackPickerTab(initialTab));
   const [search, setSearch] = useState("");
+  const [searchNonce, setSearchNonce] = useState(0);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [remoteUsers, setRemoteUsers] = useState<Candidate[]>([]);
@@ -209,14 +244,15 @@ export function AddSourcePanel({
   const [confirming, setConfirming] = useState(false);
   const [importingList, setImportingList] = useState(false);
   const [removingKey, setRemovingKey] = useState("");
+  const [subscribedExpanded, setSubscribedExpanded] = useState(false);
   const importInputRef = useRef<HTMLInputElement>(null);
+  const searchSeqRef = useRef(0);
   // 已成功加载过的 reload 标记：切回 tab 时复用列表，不重复请求
   const xFetchedReloadRef = useRef<number | null>(null);
   const weiboFetchedReloadRef = useRef<number | null>(null);
   const xHasListRef = useRef(false);
   const weiboHasListRef = useRef(false);
   const isPage = variant === "page";
-  const followingEnabled = false;
 
   const subscribed = useMemo(() => new Set(sources.map((s) => feedKey(s))), [sources]);
   const subscribedLower = useMemo(
@@ -289,7 +325,7 @@ export function AddSourcePanel({
         });
       }
     }
-    return filtered;
+    return dedupeCandidates(filtered);
   }, [remotePlatform, remoteUsers, search, subscribedWeibo, weiboFollowingRows]);
   const xueqiuFollowingRows = useMemo(() => {
     const rows = following.filter((p) => p && p.id && p.name);
@@ -319,7 +355,7 @@ export function AddSourcePanel({
       const exists = filtered.some((p) => String(p.id) === spec.id);
       if (!exists) filtered.unshift({ id: spec.id, name: "雪球用户 " + spec.id, avatar: "" });
     }
-    return filtered;
+    return dedupeCandidates(filtered);
   }, [remotePlatform, remoteUsers, search, subscribedXueqiu, xueqiuFollowingRows]);
 
   useEffect(() => {
@@ -344,8 +380,8 @@ export function AddSourcePanel({
   }, [active, initialTab]);
 
   useEffect(() => {
-    if (!followingEnabled || !active || tab !== "x") return;
-    // 已读过且用户没点「重新获取」时，切回 X 直接复用
+    if (!active || tab !== "x") return;
+    if (platformSessions.x !== "logged-in") return;
     if (xFetchedReloadRef.current === xFollowReload) return;
     let cancelled = false;
     const force = xFollowReload > 0;
@@ -367,13 +403,11 @@ export function AddSourcePanel({
     return () => {
       cancelled = true;
     };
-  }, [active, tab, onLoadXFollowing, xFollowReload]);
+  }, [active, tab, onLoadXFollowing, xFollowReload, platformSessions.x]);
 
   useEffect(() => {
-    if (!followingEnabled || !active || tab !== "weibo") return;
-    // 会话还在检测中时先不拉关注，避免把后续已登录状态卡在 NOT_LOGGED_IN / ACCOUNT_UNKNOWN
-    if (platformSessions.weibo === "checking") return;
-    // 已读过且用户没点「重新获取」时，切回微博直接复用，不再请求
+    if (!active || tab !== "weibo") return;
+    if (platformSessions.weibo !== "logged-in") return;
     if (weiboFetchedReloadRef.current === weiboFollowReload) return;
     let cancelled = false;
     const force = weiboFollowReload > 0;
@@ -381,7 +415,6 @@ export function AddSourcePanel({
     void onLoadWeiboFollowing(force).then((result) => {
       if (cancelled) return;
       const users = Array.isArray(result.users) ? result.users : [];
-      // 请求失败且没拿到数据时保留原有列表，避免切换 tab 后清空
       if (!result.ok && !users.length) {
         setWeiboFollowReason(result.reason || "");
         setWeiboFollowState("error");
@@ -398,36 +431,98 @@ export function AddSourcePanel({
     };
   }, [active, tab, onLoadWeiboFollowing, weiboFollowReload, platformSessions.weibo]);
 
+  const executeRemoteSearch = useCallback(
+    (rawQuery: string, targetTab: PickerPlatform) => {
+      const q = rawQuery.trim();
+      const seq = ++searchSeqRef.current;
+      if (!q) {
+        setRemoteUsers([]);
+        setRemotePlatform("");
+        setLoading(false);
+        setError("");
+        return;
+      }
+      const spec = peekSourceInput(q);
+      if (!("error" in spec) && spec.platform === targetTab && /^https?:\/\//i.test(q)) {
+        setRemoteUsers([]);
+        setRemotePlatform(targetTab);
+        setLoading(false);
+        setError("");
+        return;
+      }
+      setLoading(true);
+      setError("");
+      const request = targetTab === "x" ? onSearchX(q) : onSearchUsers(targetTab, q);
+      void request
+        .then((result) => {
+          if (searchSeqRef.current !== seq) return;
+          setLoading(false);
+          setRemoteUsers(Array.isArray(result.users) ? result.users : []);
+          setRemotePlatform(targetTab);
+          setError(result.ok === false ? result.error || "搜索服务暂不可用" : "");
+        })
+        .catch(() => {
+          if (searchSeqRef.current !== seq) return;
+          setLoading(false);
+          setRemoteUsers([]);
+          setRemotePlatform(targetTab);
+          setError("搜索请求失败，请稍后重试或直接粘贴主页链接");
+        });
+    },
+    [onSearchUsers, onSearchX],
+  );
+
   useEffect(() => {
     if (!active) return;
     const q = search.trim();
     if (!q) {
+      searchSeqRef.current += 1;
       setRemoteUsers([]);
       setRemotePlatform("");
       setLoading(false);
       setError("");
       return;
     }
+    const spec = peekSourceInput(q);
+    if (!("error" in spec) && spec.platform === tab && /^https?:\/\//i.test(q)) {
+      searchSeqRef.current += 1;
+      setRemoteUsers([]);
+      setRemotePlatform(tab);
+      setLoading(false);
+      setError("");
+      return;
+    }
     setLoading(true);
     const timer = window.setTimeout(() => {
-      const request = tab === "x" ? onSearchX(q) : onSearchUsers(tab, q);
-      void request.then((result) => {
-        setLoading(false);
-        setRemoteUsers(result.users);
-        setRemotePlatform(tab);
-        setError(result.ok === false ? result.error || "搜索服务暂不可用" : "");
-      });
-    }, 280);
+      executeRemoteSearch(q, tab);
+    }, searchNonce > 0 ? 0 : 450);
     return () => window.clearTimeout(timer);
-  }, [active, onSearchUsers, onSearchX, search, tab]);
+  }, [active, executeRemoteSearch, search, searchNonce, tab]);
 
   const xSearchMerged = useMemo(() => {
-    const q = search.trim();
-    if (!q) return [] as XSuggestion[];
-    const localPool = [...defaultX.subscribed, ...defaultX.suggestions];
-    const localHits = filterXSuggestions(localPool, q);
-    return mergeXSearchResults(localHits, remoteUsers);
-  }, [search, defaultX, remoteUsers]);
+    const raw = search.trim();
+    if (!raw) return [] as XSuggestion[];
+    const localPool: XSuggestion[] = [
+      ...defaultX.subscribed,
+      ...xFollowingRows.map((u) => ({
+        id: String(u.id).toLowerCase(),
+        name: String(u.name || u.id),
+        avatar: u.avatar,
+      })),
+      ...defaultX.suggestions,
+    ];
+    const localHits = filterXSuggestions(localPool, raw);
+    const remote = remotePlatform === "x" ? remoteUsers : [];
+    const merged = mergeXSearchResults(localHits, remote);
+    const spec = peekSourceInput(raw);
+    if (!("error" in spec) && spec.platform === "x") {
+      const handle = String(spec.id).toLowerCase();
+      if (!merged.some((item) => String(item.id).toLowerCase() === handle)) {
+        merged.unshift({ id: handle, name: "@" + handle });
+      }
+    }
+    return dedupeCandidates(merged);
+  }, [search, defaultX, xFollowingRows, remotePlatform, remoteUsers]);
 
   const isSubscribed = (platform: PickerPlatform, id: string) => {
     const key = feedKey({ platform, id });
@@ -539,7 +634,7 @@ export function AddSourcePanel({
           <button
             type="button"
             disabled={confirming || removing}
-            className="inline-flex h-6 shrink-0 items-center rounded-full border border-border bg-surface-subtle px-1.5 text-[10px] font-semibold leading-[1.45] text-muted-foreground transition-colors hover:border-destructive/40 hover:bg-destructive/10 hover:text-destructive focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-50"
+            className="inline-flex h-6 shrink-0 items-center rounded-full border border-border bg-surface-subtle px-1.5 text-[10px] font-semibold leading-[1.45] text-muted-foreground transition-[color,background-color,border-color,transform] duration-[150ms] ease-[var(--ease-out)] hover:border-destructive/40 hover:bg-destructive/10 hover:text-destructive active:scale-[0.96] motion-reduce:active:scale-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-50"
             onClick={() => void removeRow(key)}
             aria-label={`取消订阅 ${label}`}
           >
@@ -613,32 +708,70 @@ export function AddSourcePanel({
         size="sm"
         variant="outline"
         disabled={busy || confirming}
-        className="ml-auto h-6 px-2 text-[10.5px]"
+        className="ml-auto h-6 gap-1 px-2 text-[10.5px]"
         onClick={() => refreshPlatform(platform)}
       >
-        {busy ? "获取中…" : "重新获取"}
+        <RefreshCw className={cn("size-3", busy && "animate-spin")} />
+        {busy ? "获取中…" : "刷新关注"}
       </Button>
     );
   };
 
+  const currentLoggedIn =
+    (tab === "xueqiu" && (platformSessions.xueqiu === "logged-in" || xueqiuFollowingRows.length > 0)) ||
+    (tab === "weibo" && platformSessions.weibo === "logged-in") ||
+    (tab === "x" && platformSessions.x === "logged-in");
+
+  const renderCollapsibleSubscribed = (items: FeedSource[], platform: PickerPlatform) => {
+    if (!items.length) return null;
+    return (
+      <div className="mt-1 border-t border-border/60 pt-1">
+        <button
+          type="button"
+          className="flex w-full items-center gap-1.5 px-2 py-1.5 text-left text-[11px] font-semibold text-muted-foreground transition-colors hover:text-foreground"
+          onClick={() => setSubscribedExpanded((prev) => !prev)}
+          aria-expanded={subscribedExpanded}
+        >
+          <ChevronRight
+            className={cn(
+              "size-3.5 shrink-0 transition-transform duration-[150ms] ease-[var(--ease-out)] motion-reduce:transition-none",
+              subscribedExpanded && "rotate-90",
+            )}
+          />
+          <span className="tnum">已订阅 · {items.length}</span>
+        </button>
+        {subscribedExpanded ? items.map((s) => renderRow(s, platform)) : null}
+      </div>
+    );
+  };
+
   let pickerBody: ReactNode;
-  if (!search.trim() && !followingEnabled) {
+  if (!search.trim() && !currentLoggedIn) {
     const activeSubscribed =
       tab === "xueqiu"
         ? subscribedXueqiu
         : tab === "weibo"
           ? subscribedWeibo
           : subscribedX;
+    const onLoginCurrent =
+      tab === "xueqiu" ? onLoginXueqiu : tab === "weibo" ? onLoginWeibo : onLoginX;
     pickerBody = (
       <div className="flex flex-col gap-0.5">
-        {activeSubscribed.length ? (
-          <>
-            <div className="px-2 py-1.5 text-[10.5px] font-semibold text-muted-foreground">
-              已订阅 · {activeSubscribed.length}
-            </div>
-            {activeSubscribed.map((s) => renderRow(s, tab))}
-          </>
-        ) : null}
+        <div className="mx-2 mb-1 flex items-center gap-2 rounded-lg bg-surface-subtle px-2.5 py-1.5 text-[11px] text-muted-foreground">
+          <span className="min-w-0 flex-1 truncate">
+            {platformLabel(tab)}未登录 · 登录后可直选关注，免登录也可直接搜索
+          </span>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={confirming}
+            className="h-6 shrink-0 px-2 text-[10.5px]"
+            onClick={onLoginCurrent}
+          >
+            去登录
+          </Button>
+        </div>
         {tab === "x" && defaultX.suggestions.length ? (
           <>
             <div className="px-2 py-1.5 text-[10.5px] font-semibold text-muted-foreground">
@@ -648,17 +781,17 @@ export function AddSourcePanel({
               {defaultX.suggestions.slice(0, 6).map((person) => renderRow(person, "x"))}
             </div>
           </>
-        ) : null}
-        <StateEmpty
-          title="搜索公开用户开始"
-          description={
-            tab === "xueqiu"
-              ? "输入昵称、用户 ID，或粘贴 xueqiu.com/u/主页链接。"
-              : tab === "weibo"
-                ? "输入昵称、用户 ID，或粘贴 weibo.com/u/主页链接。"
-                : "输入用户名、@用户名，或粘贴 X 主页链接。"
-          }
-        />
+        ) : (
+          <StateEmpty
+            title={`搜索${platformLabel(tab)}公开用户`}
+            description={
+              tab === "xueqiu"
+                ? "输入昵称、用户 ID，或粘贴 xueqiu.com/u/主页链接。"
+                : "输入昵称、用户 ID，或粘贴 weibo.com/u/主页链接。"
+            }
+          />
+        )}
+        {renderCollapsibleSubscribed(activeSubscribed, tab)}
       </div>
     );
   } else if (tab === "xueqiu") {
@@ -723,14 +856,7 @@ export function AddSourcePanel({
             <span>雪球 · {sessionHint(xqSession)}</span>
             {renderPlatformRefreshButton("xueqiu")}
           </div>
-          {subscribedXueqiu.length ? (
-            <>
-              <div className="px-2 py-1.5 text-[10.5px] font-semibold text-muted-foreground">
-                已订阅 · {subscribedXueqiu.length}
-              </div>
-              {subscribedXueqiu.map((s) => renderRow(s, "xueqiu"))}
-            </>
-          ) : null}
+          {renderCollapsibleSubscribed(subscribedXueqiu, "xueqiu")}
           <div className="px-2 py-1.5 text-[10.5px] font-semibold text-muted-foreground">
             我的关注 · {xueqiuFollowingRows.length}
           </div>
@@ -814,14 +940,7 @@ export function AddSourcePanel({
             {weiboFollowState === "loading" ? <span>· 正在读取关注</span> : null}
             {renderPlatformRefreshButton("weibo")}
           </div>
-          {subscribedWeibo.length ? (
-            <>
-              <div className="px-2 py-1.5 text-[10.5px] font-semibold text-muted-foreground">
-                已订阅 · {subscribedWeibo.length}
-              </div>
-              {subscribedWeibo.map((s) => renderRow(s, "weibo"))}
-            </>
-          ) : null}
+          {renderCollapsibleSubscribed(subscribedWeibo, "weibo")}
           <div className="px-2 py-1.5 text-[10.5px] font-semibold text-muted-foreground">
             我的关注 · {weiboFollowState === "ready" ? weiboFollowingRows.length : "…"}
           </div>
@@ -880,18 +999,11 @@ export function AddSourcePanel({
           {xFollowState === "loading" ? <span>· 正在读取关注</span> : null}
           {renderPlatformRefreshButton("x")}
         </div>
-        {subscribedX.length ? (
-          <>
-            <div className="px-2 py-1.5 text-[10.5px] font-semibold text-muted-foreground">
-              已订阅 · {subscribedX.length}
-            </div>
-            {subscribedX.map((s) => renderRow(s, "x"))}
-          </>
-        ) : null}
+        {renderCollapsibleSubscribed(subscribedX, "x")}
         <div className="px-2 py-1.5 text-[10.5px] font-semibold text-muted-foreground">
           热门推荐
         </div>
-        <div className="grid grid-cols-2 gap-0.5 px-0.5">
+        <div className="grid grid-cols-1 gap-0.5 px-0.5 sm:grid-cols-2">
           {defaultX.suggestions.slice(0, 6).map((person) => renderRow(person, "x"))}
         </div>
         <div className="px-2 py-1.5 text-[10.5px] font-semibold text-muted-foreground">
@@ -924,6 +1036,35 @@ export function AddSourcePanel({
     );
   }
 
+  const pendingChipBar = pending.length ? (
+    <div className="reader-scrollbar flex max-h-[84px] shrink-0 flex-wrap items-center gap-1.5 overflow-y-auto rounded-[10px] border border-border bg-surface-subtle px-2 py-1.5">
+      <span className="tnum text-[10.5px] font-semibold text-muted-foreground">
+        已选 {pending.length} 人
+      </span>
+      {pending.map((row) => {
+        const key = feedKey({ platform: row.platform, id: row.id });
+        const label = row.name || row.id;
+        return (
+          <span
+            key={key}
+            className="inline-flex max-w-[140px] items-center gap-1 rounded-full border border-border bg-surface py-0.5 pl-2 pr-1 text-[11px] font-medium"
+          >
+            <span className="truncate">{label}</span>
+            <button
+              type="button"
+              disabled={confirming}
+              onClick={() => removePending(key)}
+              aria-label={`取消选择 ${label}`}
+              className="grid size-4 shrink-0 place-items-center rounded-full text-muted-foreground transition-[color,background-color,transform] duration-[140ms] ease-[var(--ease-out)] hover:bg-destructive/10 hover:text-destructive active:scale-[0.92] motion-reduce:active:scale-100"
+            >
+              <X className="size-3" />
+            </button>
+          </span>
+        );
+      })}
+    </div>
+  ) : null;
+
   const searchDisabled = confirming;
 
   return (
@@ -946,8 +1087,14 @@ export function AddSourcePanel({
       <Tabs
         value={tab}
         onValueChange={(value) => {
+          searchSeqRef.current += 1;
           setTab(value as PickerPlatform);
           setSearch("");
+          setRemoteUsers([]);
+          setRemotePlatform("");
+          setError("");
+          setLoading(false);
+          setSubscribedExpanded(false);
         }}
         className="flex min-h-0 flex-1 flex-col gap-2.5"
       >
@@ -966,21 +1113,26 @@ export function AddSourcePanel({
           </TabsList>
         <FollowingList
           search={search}
-          onSearchChange={setSearch}
+          onSearchChange={(val) => {
+            setSearch(val);
+            setSearchNonce(0);
+          }}
+          onSearchSubmit={() => {
+            if (search.trim()) executeRemoteSearch(search, tab);
+          }}
           placeholder={
             tab === "x"
-              ? "搜索更多 X 账号（如 karpathy）"
+              ? "搜索 X 账号、@用户名，或粘贴主页链接"
               : tab === "weibo"
-                ? "搜索微博公开用户昵称 / ID，或粘贴主页链接"
-
-                  : "搜索雪球公开用户昵称 / ID"
+                ? "搜索微博昵称 / ID，或粘贴 weibo.com/u/ 链接"
+                : "搜索雪球昵称 / ID，或粘贴 xueqiu.com/u/ 链接"
           }
           searchLabel={
             tab === "x"
               ? "搜索更多 X 账号"
               : tab === "weibo"
-                ? "搜索微博关注"
-                : "搜索雪球关注"
+                ? "搜索微博用户"
+                : "搜索雪球用户"
           }
           listLabel={
             tab === "x"
@@ -990,48 +1142,10 @@ export function AddSourcePanel({
                 : "可选雪球用户"
           }
           searchDisabled={searchDisabled}
+          searching={loading}
+          headerSlot={pendingChipBar}
           listClassName={isPage ? undefined : "min-h-[280px]"}
         >
-          {pending.length ? (
-            <div className="flex flex-col gap-0.5">
-              <div className="px-2 py-1.5 text-[10.5px] font-semibold text-muted-foreground">
-                已选 · {pending.length}
-              </div>
-              {pending.map((row) => {
-                const key = feedKey({ platform: row.platform, id: row.id });
-                const label = row.name || row.id;
-                const meta =
-                  row.platform === "x"
-                    ? "@" + row.id
-                    : platformLabel(row.platform) + " · " + row.id;
-                return (
-                  <div
-                    key={key}
-                    className="flex w-full items-center gap-1.5 rounded-lg bg-surface-subtle py-1.5 pl-2 pr-1.5"
-                  >
-                    <span className="size-[30px] shrink-0">
-                      <Avatar name={label} avatar={row.avatar} platform={row.platform} />
-                    </span>
-                    <span className="min-w-0 flex-1">
-                      <span className="block truncate text-xs font-semibold">{label}</span>
-                      <span className="block truncate text-[10.5px] text-muted-foreground">
-                        {meta}
-                      </span>
-                    </span>
-                    <button
-                      type="button"
-                      disabled={confirming}
-                      className="inline-flex h-6 shrink-0 items-center rounded-full border border-border bg-surface px-1.5 text-[10px] font-semibold leading-[1.45] text-muted-foreground transition-colors hover:border-destructive/40 hover:bg-destructive/10 hover:text-destructive focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-50"
-                      onClick={() => removePending(key)}
-                      aria-label={`取消选择 ${label}`}
-                    >
-                      取消选择
-                    </button>
-                  </div>
-                );
-              })}
-            </div>
-          ) : null}
           {pickerBody}
         </FollowingList>
       </Tabs>
@@ -1153,7 +1267,7 @@ export function AddSourceDialog({
         <DialogHeader className="shrink-0">
           <DialogTitle>选择要订阅的用户</DialogTitle>
           <DialogDescription>
-            点击列表多选后再确认添加。支持搜索雪球、微博与 X 公开用户。
+            已登录平台可直接勾选关注列表；未登录也可直接搜索公开用户或粘贴主页链接。
           </DialogDescription>
         </DialogHeader>
 

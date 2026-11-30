@@ -26,10 +26,10 @@ function DialogOverlay({ className, ...props }: ComponentProps<typeof DialogPrim
   return (
     <DialogPrimitive.Overlay
       className={cn(
-        // absolute：相对 #reader-portal；动效与官网 Dialog Overlay 一致（fade）
-        "absolute inset-0 z-40 bg-black/40 pointer-events-auto",
-        "data-[state=open]:animate-in data-[state=open]:fade-in-0",
-        "data-[state=closed]:animate-out data-[state=closed]:fade-out-0",
+        // absolute：相对 #reader-portal；动效：fade，关闭略快于打开
+        "absolute inset-0 z-40 bg-black/40 pointer-events-auto ease-[var(--ease-out)]",
+        "data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:duration-200",
+        "data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:duration-150 motion-reduce:animate-none",
         className,
       )}
       {...props}
@@ -52,10 +52,10 @@ function DialogContent({
       <DialogOverlay className={overlayClassName} />
       <DialogPrimitive.Content
         className={cn(
-          // 布局仍适配扩展壳；动效对齐官网：fade + zoom，duration-200
-          "absolute left-1/2 top-[6%] z-50 flex max-h-[min(88%,560px)] w-[min(calc(100%-20px),396px)] -translate-x-1/2 flex-col gap-0 rounded-2xl border border-border bg-popover p-[15px] outline-none pointer-events-auto duration-200",
-          "data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95",
-          "data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95",
+          // 布局仍适配扩展壳；动效：fade + zoom，非对称进出时长 + 自定义 ease-out
+          "absolute left-1/2 top-[6%] z-50 flex max-h-[min(88%,560px)] w-[min(calc(100%-20px),396px)] -translate-x-1/2 flex-col gap-0 rounded-2xl border border-border bg-popover p-[15px] outline-none pointer-events-auto ease-[var(--ease-out)]",
+          "data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95 data-[state=open]:duration-200",
+          "data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95 data-[state=closed]:duration-150 motion-reduce:animate-none",
           "focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring",
           className,
         )}
@@ -64,7 +64,7 @@ function DialogContent({
         {children}
         <DialogPrimitive.Close
           className={cn(
-            "absolute right-3 top-3 grid size-6 place-items-center rounded-md text-muted-foreground opacity-70 transition-opacity hover:bg-accent hover:text-foreground hover:opacity-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring",
+            "absolute right-3 top-3 grid size-6 place-items-center rounded-md text-muted-foreground opacity-70 transition-[opacity,background-color,color,transform] duration-[150ms] ease-[var(--ease-out)] hover:bg-accent hover:text-foreground hover:opacity-100 active:scale-[0.95] motion-reduce:active:scale-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring",
             closeClassName,
           )}
         >

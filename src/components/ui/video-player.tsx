@@ -147,11 +147,16 @@ export function VideoPlayer({
 
       <div
         className={cn(
-          "pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/75 via-black/35 to-transparent px-2.5 pt-8 pb-2.5 transition-opacity duration-200",
+          "pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/75 via-black/35 to-transparent px-2.5 pt-8 pb-2.5 transition-opacity duration-[180ms] ease-[var(--ease-out)]",
           controlsVisible ? "opacity-100" : "opacity-0",
         )}
       >
-        <div className="pointer-events-auto flex flex-col gap-1.5">
+        <div
+          className={cn(
+            "flex flex-col gap-1.5",
+            controlsVisible ? "pointer-events-auto" : "pointer-events-none",
+          )}
+        >
           <Slider
             min={0}
             max={Math.max(1, duration)}

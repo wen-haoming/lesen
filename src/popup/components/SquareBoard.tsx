@@ -77,7 +77,7 @@ export function SquareBoard({ reader, active = true }: { reader: Reader; active?
                 aria-pressed={platform === item}
                 onClick={() => selectPlatform(item)}
                 className={cn(
-                  "flex items-center gap-1.5 rounded-md px-2.5 py-1 text-[11px] transition-colors",
+                  "flex items-center gap-1.5 rounded-md px-2.5 py-1 text-[11px] transition-[color,background-color,transform] duration-[150ms] ease-[var(--ease-out)] active:scale-[0.97] motion-reduce:active:scale-100",
                   platform === item
                     ? "bg-accent font-semibold text-accent-foreground"
                     : "text-muted-foreground hover:bg-muted",
