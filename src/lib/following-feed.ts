@@ -129,8 +129,10 @@ export function computeFollowingPageSize(
   return Math.max(10, Math.min(30, target));
 }
 
-function cleanText(value: unknown, maxLength: number): string {
-  return String(value ?? "")
+function cleanText(value: unknown, maxLength: number, preserveNewlines = false): string {
+  const text = String(value ?? "")
+    .replace(/<img[^>]*\balt=["'](\[[^"']+\])["'][^>]*>/gi, "$1")
+    .replace(/<\/?(?:p|div|li|blockquote|h[1-6])\b[^>]*>/gi, "\n")
     .replace(/<br\s*\/?\s*>/gi, "\n")
     .replace(/<[^>]*>/g, " ")
     .replace(/&nbsp;/gi, " ")
@@ -138,11 +140,64 @@ function cleanText(value: unknown, maxLength: number): string {
     .replace(/&lt;/gi, "<")
     .replace(/&gt;/gi, ">")
     .replace(/&quot;/gi, '"')
-    .replace(/&#39;|&apos;/gi, "'")
+    .replace(/&#39;|&apos;/gi, "'");
+  if (preserveNewlines) {
+    return text
+      .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, " ")
+      .replace(/[ \t\r]+/g, " ")
+      .replace(/ *\n */g, "\n")
+      .replace(/\n{3,}/g, "\n\n")
+      .trim()
+      .slice(0, maxLength);
+  }
+  return text
     .replace(/\p{Cc}/gu, " ")
     .replace(/\s+/g, " ")
     .trim()
     .slice(0, maxLength);
+}
+
+function normalizeXueqiuImageUrl(value: unknown): string {
+  let raw = typeof value === "string" ? value.trim() : "";
+  if (!raw) return "";
+  if (raw.startsWith("//")) raw = "https:" + raw;
+  if (/^http:\/\//i.test(raw)) raw = "https://" + raw.slice(7);
+  if (!/^https:\/\//i.test(raw)) return "";
+  // 去掉雪球缩略图后缀（如 !thumb.jpg），尽量展示清晰原图。
+  raw = raw.replace(/!thumb\.[a-z0-9]+$/i, "");
+  try {
+    const url = new URL(raw);
+    if (url.protocol !== "https:") return "";
+    if (/\/face\/emoji_/i.test(url.pathname)) return "";
+    return url.href.slice(0, 500);
+  } catch {
+    return "";
+  }
+}
+
+function extractXueqiuMedia(raw: Obj): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  const push = (candidate: unknown) => {
+    const normalized = normalizeXueqiuImageUrl(candidate);
+    if (!normalized || seen.has(normalized)) return;
+    seen.add(normalized);
+    out.push(normalized);
+  };
+  if (Array.isArray(raw.pic)) {
+    for (const item of raw.pic) push(item);
+  } else if (typeof raw.pic === "string") {
+    for (const item of raw.pic.split(",")) push(item);
+  }
+  const html = String(raw.text ?? raw.description ?? "");
+  const imgRe = /<img[^>]*\bsrc=["']([^"']+)["'][^>]*>/gi;
+  let match: RegExpExecArray | null;
+  while ((match = imgRe.exec(html)) !== null) {
+    if (/\bemoji_/i.test(match[1]) || /\bface\//i.test(match[1])) continue;
+    push(match[1]);
+  }
+  if (!out.length && typeof raw.firstImg === "string") push(raw.firstImg);
+  return out.slice(0, 9);
 }
 
 function numberValue(value: unknown): number | null {
@@ -186,20 +241,29 @@ function safeXueqiuAvatar(value: unknown, domain?: unknown): string {
   }
 }
 
+function pickXueqiuBody(raw: Obj, maxLength: number): string {
+  // 雪球接口中 description 往往被截断（末尾带 ...），完整正文在 text 字段。
+  const primary = cleanText(raw.text, maxLength, true);
+  if (primary) return primary;
+  return cleanText(raw.description ?? raw.content, maxLength, true);
+}
+
 function normalizeXueqiuQuote(raw: unknown) {
   const retweet = object(raw);
   if (!Object.keys(retweet).length) return null;
   const user = object(retweet.user ?? retweet.author);
-  const text = cleanText(retweet.description ?? retweet.text ?? retweet.content, 800);
+  const text = pickXueqiuBody(retweet, 1200);
   const authorName = cleanText(user.screen_name ?? user.name, 60);
   if (!text && !authorName) return null;
   const uid = String(retweet.user_id ?? retweet.userId ?? user.id ?? "").trim();
   const id = String(retweet.id ?? retweet.status_id ?? "").trim();
+  const mediaUrls = extractXueqiuMedia(retweet);
   return {
     authorName,
     text,
     url: /^\d+$/.test(uid) && /^\d+$/.test(id) ? `https://xueqiu.com/${uid}/${id}` : "",
-    likeCount: numberValue(retweet.like_count ?? retweet.likeCount) ?? 0,
+    likeCount: numberValue(retweet.like_count ?? retweet.likeCount ?? retweet.fav_count) ?? 0,
+    ...(mediaUrls.length ? { mediaUrls } : {}),
   };
 }
 
@@ -210,15 +274,8 @@ export function normalizeXueqiuHomePost(value: unknown): Post | null {
   const id = String(raw.id ?? raw.status_id ?? "").trim();
   const uid = String(raw.user_id ?? raw.userId ?? user.id ?? "").trim();
   if (!/^\d+$/.test(id) || !/^\d+$/.test(uid)) return null;
-  const summary = cleanText(raw.description ?? raw.text ?? raw.content, 1600);
-  const pics = Array.isArray(raw.pic)
-    ? raw.pic
-    : typeof raw.pic === "string"
-      ? raw.pic
-          .split(",")
-          .map((item) => item.trim())
-          .filter(Boolean)
-      : [];
+  const summary = pickXueqiuBody(raw, 2000);
+  const pics = extractXueqiuMedia(raw);
   const retweet = raw.retweet_status ?? raw.retweeted_status ?? null;
   const hasRetweet = Boolean(retweet && typeof retweet === "object");
   const quoted = hasRetweet ? normalizeXueqiuQuote(retweet) : null;
@@ -232,7 +289,7 @@ export function normalizeXueqiuHomePost(value: unknown): Post | null {
       raw.authorAvatar ?? user.profile_image_url ?? user.avatar,
       user.photo_domain ?? profile.photo_domain ?? raw.photo_domain,
     ),
-    title: cleanText(raw.title, 90) || summary.slice(0, 90) || "无标题",
+    title: cleanText(raw.title, 90) || summary.replace(/\n+/g, " ").slice(0, 90) || "无标题",
     summary,
     timestamp: timestampValue(raw.created_at) || Date.now(),
     timeText: cleanText(raw.timeBefore, 30),
@@ -312,7 +369,8 @@ export function parseXueqiuHomeTimeline(
       if (minId === null || idVal < minId) minId = idVal;
     }
   }
-  const rawNext = String(root.next_max_id ?? root.next_id ?? nested.next_max_id ?? "").trim();
+  // 仅使用 next_max_id 向下翻页；不要回退到 next_id（雪球的 next_id 是最新帖 ID，误用会导致重复翻第一页）。
+  const rawNext = String(root.next_max_id ?? nested.next_max_id ?? "").trim();
   let nextCursor = /^\d+$/.test(rawNext) && rawNext !== "0" ? rawNext : "";
   if (!nextCursor && minId !== null && minId > 1n) {
     nextCursor = String(minId - 1n);

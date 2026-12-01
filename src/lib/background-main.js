@@ -18,6 +18,7 @@ import { createXueqiuHotService } from "@/lib/xueqiu-hot";
 import { createXTopicService, extractXDom, waitXDom, xTopicUrl } from "@/lib/x-topic";
 import {
   normalizeXFollowingPosts,
+  normalizeXueqiuHomePost,
   parseWeiboFriendsTimeline,
   parseXueqiuHomeTimeline,
   parseXueqiuUserTimeline,
@@ -4677,44 +4678,18 @@ function minimalQuoteFromRetweet(retweet) {
 }
 
 function minimalTimelinePost(raw, expectedUid) {
-  if (!raw || typeof raw !== "object") return null;
-  const user = raw.user || raw.author || {};
-  const uid = String(raw.user_id ?? raw.userId ?? user.id ?? "");
-  if (uid !== String(expectedUid)) return null;
-  const id = String(raw.id ?? raw.status_id ?? "");
-  if (!/^\d+$/.test(id)) return null;
-  const text = plainFromHtml(raw.description ?? raw.text ?? raw.content ?? "");
-  const title = String(raw.title || "") || text.slice(0, 90) || "无标题";
-  const created = Number(raw.created_at ?? 0);
-  const timestamp = created && created < 1e12 ? Math.round(created * 1000) : created || Date.now();
-  const retweet = raw.retweet_status || raw.retweeted_status || null;
-  const hasRetweet = !!(retweet && typeof retweet === "object");
-  const quoted = minimalQuoteFromRetweet(retweet);
-  const replyMatch = String(text || "").match(/^\s*回复\s*@([^\s:：]+)\s*[:：]?/i);
-  const out = {
-    id,
-    userId: uid,
-    authorName: String(user.screen_name ?? user.name ?? "").slice(0, 80),
-    title: title.slice(0, 90),
-    summary: text.slice(0, 1600),
-    timestamp,
-    timeText: String(raw.timeBefore || ""),
-    source: String(raw.source || "").slice(0, 30),
-    url: "https://xueqiu.com/" + uid + "/" + id,
-    isRetweet: hasRetweet,
-    likeCount: 0,
-    replyCount: 0,
-    retweetCount: 0,
-    quoted,
-    quoteMissing: hasRetweet && !quoted,
-  };
-  if (replyMatch) out.replyToHandle = replyMatch[1].slice(0, 60);
-  return out;
+  const post = normalizeXueqiuHomePost(raw);
+  if (!post || post.userId !== String(expectedUid)) return null;
+  const replyMatch = String(post.summary || "").match(/^\s*回复\s*@([^\s:：]+)\s*[:：]?/i);
+  if (replyMatch && !post.replyToHandle) {
+    return { ...post, replyToHandle: replyMatch[1].slice(0, 60) };
+  }
+  return post;
 }
 
-// 只打稳定主接口；v4 / 多模板回退会叠请求并易触发「过于频繁」WAF。
+// 统一使用 www.xueqiu.com，避免裸域名重定向与 WAF 误判。
 const TIMELINE_URL =
-  "https://xueqiu.com/statuses/user_timeline.json?user_id={uid}&page={page}&count=10&_={ts}";
+  "https://www.xueqiu.com/statuses/user_timeline.json?user_id={uid}&page={page}&count=10&_={ts}";
 // 单页明显少于该条数即视为翻到末页
 const PAGE_MORE_MIN = 10;
 

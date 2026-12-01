@@ -18,6 +18,7 @@
     "release:images": "node scripts/generate-release-images.mjs",
     "release:notes": "node scripts/extract-release-notes.mjs",
     "zip": "wxt zip",
+    "zip:edge": "wxt zip -b edge",
     "store:zip": "wxt zip",
     "cws:plan": "node scripts/cws.mjs plan",
     "cws:status": "node scripts/cws.mjs status",
